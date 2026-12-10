@@ -1,0 +1,6 @@
+{
+  "name": "A1 Ajab Bazaar",
+  "description": "Multi-vendor personalized gift e-commerce store A1 AJAB BAZAAR GIFT with custom photo gifts, UPI checkout, order tracking, Seller Hub, and Admin Panel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
