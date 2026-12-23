@@ -5,11 +5,92 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.sp
 import com.example.R
 
 val PlusJakartaSans = FontFamily(Font(R.font.plus_jakarta_sans, FontWeight.Normal))
 val PlayfairDisplay = FontFamily(Font(R.font.playfair_display, FontWeight.Bold))
+val InterFontFamily = FontFamily(Font(R.font.inter, FontWeight.Normal))
+
+object PriceTypography {
+  val hero =
+    TextStyle(
+      fontFamily = InterFontFamily,
+      fontWeight = FontWeight.ExtraBold,
+      fontSize = 28.sp,
+      lineHeight = 32.sp,
+      letterSpacing = (-0.4).sp,
+      fontFeatureSettings = "tnum",
+    )
+
+  val cardPrice =
+    TextStyle(
+      fontFamily = InterFontFamily,
+      fontWeight = FontWeight.Bold,
+      fontSize = 16.sp,
+      lineHeight = 20.sp,
+      letterSpacing = (-0.2).sp,
+      fontFeatureSettings = "tnum",
+    )
+
+  val mrpStrikethrough =
+    TextStyle(
+      fontFamily = InterFontFamily,
+      fontWeight = FontWeight.Normal,
+      fontSize = 12.sp,
+      lineHeight = 16.sp,
+      textDecoration = TextDecoration.LineThrough,
+      fontFeatureSettings = "tnum",
+    )
+
+  val mrpHeroStrikethrough =
+    TextStyle(
+      fontFamily = InterFontFamily,
+      fontWeight = FontWeight.Medium,
+      fontSize = 16.sp,
+      lineHeight = 20.sp,
+      textDecoration = TextDecoration.LineThrough,
+      fontFeatureSettings = "tnum",
+    )
+
+  val savingsTag =
+    TextStyle(
+      fontFamily = InterFontFamily,
+      fontWeight = FontWeight.SemiBold,
+      fontSize = 13.sp,
+      lineHeight = 18.sp,
+      fontFeatureSettings = "tnum",
+    )
+
+  val ledgerAmount =
+    TextStyle(
+      fontFamily = InterFontFamily,
+      fontWeight = FontWeight.SemiBold,
+      fontSize = 13.sp,
+      lineHeight = 18.sp,
+      fontFeatureSettings = "tnum",
+    )
+
+  val ledgerTotal =
+    TextStyle(
+      fontFamily = InterFontFamily,
+      fontWeight = FontWeight.ExtraBold,
+      fontSize = 16.sp,
+      lineHeight = 22.sp,
+      fontFeatureSettings = "tnum",
+    )
+
+  val kpiFigure =
+    TextStyle(
+      fontFamily = InterFontFamily,
+      fontWeight = FontWeight.ExtraBold,
+      fontSize = 20.sp,
+      lineHeight = 26.sp,
+      letterSpacing = (-0.3).sp,
+      fontFeatureSettings = "tnum",
+    )
+}
 
 val AppTypography =
   Typography(

@@ -2,75 +2,97 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-data class ThemePreset(
+/**
+ * Strict 5-Theme Storefront Palette controlled by the Store Owner via Firestore `settings/app_theme`.
+ */
+enum class AppColorTheme(
   val id: String,
-  val name: String,
+  val displayName: String,
+  val tagline: String,
   val primaryHex: String,
-  val secondaryHex: String,
-  val buttonHex: String,
-  val backgroundHex: String,
-  val textHex: String,
-)
+  val gradientStartHex: String,
+  val gradientEndHex: String,
+  val accentHex: String,
+  val lightTintHex: String,
+  val badgeCtaHex: String,
+  val shopNowHex: String,
+  val badgeCtaTextHex: String = "#1C1917",
+  val isRecommended: Boolean = false,
+) {
+  PURPLE(
+    id = "purple",
+    displayName = "Purple Theme",
+    tagline = "Best Choice",
+    primaryHex = "#5B14B8",
+    gradientStartHex = "#6B21D9",
+    gradientEndHex = "#3E0C85",
+    accentHex = "#9333EA",
+    lightTintHex = "#F3E8FF",
+    badgeCtaHex = "#FACC15",
+    shopNowHex = "#3B0764",
+    isRecommended = true,
+  ),
+  PINK(
+    id = "pink",
+    displayName = "Pink Theme",
+    tagline = "Trendy & Lovely",
+    primaryHex = "#E11D74",
+    gradientStartHex = "#F472B6",
+    gradientEndHex = "#DB2777",
+    accentHex = "#EC4899",
+    lightTintHex = "#FCE7F3",
+    badgeCtaHex = "#FACC15",
+    shopNowHex = "#9D174D",
+  ),
+  BLUE(
+    id = "blue",
+    displayName = "Blue Theme",
+    tagline = "Fresh & Clean",
+    primaryHex = "#1D4ED8",
+    gradientStartHex = "#60A5FA",
+    gradientEndHex = "#1E40AF",
+    accentHex = "#2563EB",
+    lightTintHex = "#DBEAFE",
+    badgeCtaHex = "#FACC15",
+    shopNowHex = "#1E3A8A",
+  ),
+  ORANGE(
+    id = "orange",
+    displayName = "Orange Theme",
+    tagline = "Energetic & Bold",
+    primaryHex = "#EA580C",
+    gradientStartHex = "#FB923C",
+    gradientEndHex = "#C2410C",
+    accentHex = "#F97316",
+    lightTintHex = "#FFEDD5",
+    badgeCtaHex = "#FACC15",
+    shopNowHex = "#9A3412",
+  ),
+  GREEN(
+    id = "green",
+    displayName = "Green Theme",
+    tagline = "Fresh & Natural",
+    primaryHex = "#15803D",
+    gradientStartHex = "#4ADE80",
+    gradientEndHex = "#166534",
+    accentHex = "#22C55E",
+    lightTintHex = "#DCFCE7",
+    badgeCtaHex = "#FACC15",
+    shopNowHex = "#14532D",
+  );
 
-val StoreThemePresets =
-  listOf(
-    ThemePreset(
-      id = "crimson_festive",
-      name = "Crimson Festive",
-      primaryHex = "#B91C1C",
-      secondaryHex = "#F59E0B",
-      buttonHex = "#E11D48",
-      backgroundHex = "#FFFBF7",
-      textHex = "#1C1917",
-    ),
-    ThemePreset(
-      id = "royal_indigo",
-      name = "Royal Indigo",
-      primaryHex = "#3730A3",
-      secondaryHex = "#EC4899",
-      buttonHex = "#4F46E5",
-      backgroundHex = "#F8FAFC",
-      textHex = "#0F172A",
-    ),
-    ThemePreset(
-      id = "rich_mocha",
-      name = "Rich Mocha",
-      primaryHex = "#5C3A21",
-      secondaryHex = "#D97706",
-      buttonHex = "#78350F",
-      backgroundHex = "#FDF8F3",
-      textHex = "#292018",
-    ),
-    ThemePreset(
-      id = "rose_velvet",
-      name = "Rose Velvet",
-      primaryHex = "#BE185D",
-      secondaryHex = "#FB7185",
-      buttonHex = "#E11D48",
-      backgroundHex = "#FFF5F7",
-      textHex = "#27141C",
-    ),
-    ThemePreset(
-      id = "emerald_bazaar",
-      name = "Emerald Bazaar",
-      primaryHex = "#047857",
-      secondaryHex = "#F59E0B",
-      buttonHex = "#059669",
-      backgroundHex = "#F3FBF7",
-      textHex = "#06281E",
-    ),
-    ThemePreset(
-      id = "saffron_flip",
-      name = "Saffron Kart",
-      primaryHex = "#1D4ED8",
-      secondaryHex = "#F97316",
-      buttonHex = "#EA580C",
-      backgroundHex = "#F8FAFC",
-      textHex = "#111827",
-    ),
-  )
+  companion object {
+    fun fromId(raw: String?): AppColorTheme {
+      val clean = raw?.trim()?.lowercase().orEmpty()
+      if (clean.isBlank()) return PURPLE
+      return entries.firstOrNull {
+        it.id == clean || it.displayName.lowercase() == clean
+      } ?: PURPLE
+    }
+  }
+}
 
-fun parseHexColor(hex: String, fallback: Color = Color(0xFFB91C1C)): Color {
+fun parseHexColor(hex: String, fallback: Color = Color(0xFF5B14B8)): Color {
   return try {
     val clean = hex.trim().removePrefix("#")
     val parsed = clean.toLong(16)
@@ -85,6 +107,6 @@ fun parseHexColor(hex: String, fallback: Color = Color(0xFFB91C1C)): Color {
 }
 
 val WhatsAppGreen = Color(0xFF16A34A)
-val VerifiedGold = Color(0xFFF59E0B)
+val VerifiedGold = Color(0xFFFACC15)
 val SuccessGreen = Color(0xFF15803D)
 val InfoBlue = Color(0xFF1D4ED8)

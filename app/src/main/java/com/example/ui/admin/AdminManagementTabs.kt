@@ -5,15 +5,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,75 +19,174 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.*
 import com.example.data.repository.StoreRepository
-import com.example.ui.theme.StoreThemePresets
+import com.example.ui.components.GiftMediaImage
+import com.example.ui.components.InlineSaveFeedbackBanner
+import com.example.ui.components.SaveFeedbackState
+import com.example.ui.components.SellerPayoutBreakdownCard
+import com.example.ui.components.copyToClipboard
+import com.example.ui.components.openWhatsAppMessage
+import com.example.ui.theme.LocalStoreBrandColors
 import com.example.ui.theme.SuccessGreen
-import com.example.ui.theme.parseHexColor
+import com.example.ui.theme.WhatsAppGreen
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun AdminCategoriesTab(
   database: StoreDatabase,
+  activeAdmin: AdminStaff,
   onSaveCategory: (CategoryItem) -> Unit,
   onDeleteCategory: (String) -> Unit,
   onMoveCategory: (String, Int) -> Unit,
   onPersistMedia: (Uri) -> String,
+  onShowMessage: (String) -> Unit,
 ) {
+  if (!activeAdmin.hasPerm(AdminPermissions.CATEGORIES_MANAGE)) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+      Text("You do not have permission (categories:manage) to manage categories.")
+    }
+    return
+  }
+
+  var editingCat by remember { mutableStateOf<CategoryItem?>(null) }
   var name by remember { mutableStateOf("") }
   var iconName by remember { mutableStateOf("gift") }
+  var thumbUri by remember { mutableStateOf("") }
+  var bannerImgUri by remember { mutableStateOf("") }
   var bannerTitle by remember { mutableStateOf("") }
-  var pickedUri by remember { mutableStateOf("") }
+  var bannerSubtitle by remember { mutableStateOf("") }
+  var badge by remember { mutableStateOf("") }
+  var tagline by remember { mutableStateOf("") }
 
-  val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-    if (uri != null) pickedUri = onPersistMedia(uri)
+  fun loadIntoForm(c: CategoryItem?) {
+    editingCat = c
+    name = c?.name.orEmpty()
+    iconName = c?.iconName ?: "gift"
+    thumbUri = c?.imageUri.orEmpty()
+    bannerImgUri = c?.bannerImageUri.orEmpty()
+    bannerTitle = c?.bannerTitle.orEmpty()
+    bannerSubtitle = c?.bannerSubtitle.orEmpty()
+    badge = c?.badge.orEmpty()
+    tagline = c?.tagline.orEmpty()
   }
+
+  val thumbPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+    if (uri != null) thumbUri = onPersistMedia(uri)
+  }
+  val bannerPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+    if (uri != null) bannerImgUri = onPersistMedia(uri)
+  }
+
+  val scope = rememberCoroutineScope()
+  var catSaveState by remember { mutableStateOf<SaveFeedbackState>(SaveFeedbackState.Idle) }
+  val isSavingCat = catSaveState is SaveFeedbackState.Saving
 
   LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
     item {
       Surface(color = Color.White, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color(0xFFE7E5E4))) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text("Add New Category", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-          OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Category Name") }, modifier = Modifier.fillMaxWidth())
-          OutlinedTextField(value = bannerTitle, onValueChange = { bannerTitle = it }, label = { Text("Banner Title") }, modifier = Modifier.fillMaxWidth())
-          OutlinedTextField(value = iconName, onValueChange = { iconName = it }, label = { Text("Icon Key (gift, mug, lamp, heart, cake...)") }, modifier = Modifier.fillMaxWidth())
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
-              Text(if (pickedUri.isBlank()) "Category Image" else "Image Selected")
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(if (editingCat == null) "Add New Category" else "Edit Category: ${editingCat!!.name}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if (editingCat != null) {
+              TextButton(onClick = { loadIntoForm(null) }) { Text("Reset") }
             }
-            Button(
-              onClick = {
-                if (name.isNotBlank()) {
-                  onSaveCategory(
-                    CategoryItem(
-                      id = "cat_${System.currentTimeMillis()}",
-                      name = name.trim(),
-                      iconName = iconName.trim().ifBlank { "gift" },
-                      imageUri = pickedUri,
-                      bannerTitle = bannerTitle.trim(),
-                      sortOrder = database.categories.size,
-                    )
-                  )
-                  name = ""; bannerTitle = ""; pickedUri = ""
-                }
+          }
+          InlineSaveFeedbackBanner(state = catSaveState, onDismiss = { catSaveState = SaveFeedbackState.Idle })
+          Text("Basic Information", style = MaterialTheme.typography.labelLarge, color = LocalStoreBrandColors.current.primary)
+          OutlinedTextField(value = name, onValueChange = { name = it; catSaveState = SaveFeedbackState.Idle }, label = { Text("Category Name *") }, modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = iconName, onValueChange = { iconName = it }, label = { Text("Icon Key (gift, mug, lamp, heart, cake, shirt, frame...)") }, modifier = Modifier.fillMaxWidth())
+          OutlinedButton(onClick = { thumbPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (thumbUri.isBlank()) "Pick Thumbnail Image" else "Thumbnail Selected ✓")
+          }
+
+          HorizontalDivider()
+          Text("Category Banner Section", style = MaterialTheme.typography.labelLarge, color = LocalStoreBrandColors.current.primary)
+          OutlinedButton(onClick = { bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (bannerImgUri.isBlank()) "Pick Category Banner Image" else "Banner Image Selected ✓")
+          }
+          OutlinedTextField(value = bannerTitle, onValueChange = { bannerTitle = it }, label = { Text("Banner Title") }, modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = bannerSubtitle, onValueChange = { bannerSubtitle = it }, label = { Text("Banner Subtitle") }, modifier = Modifier.fillMaxWidth())
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = badge, onValueChange = { badge = it }, label = { Text("Badge") }, modifier = Modifier.weight(1f))
+            OutlinedTextField(value = tagline, onValueChange = { tagline = it }, label = { Text("Tagline") }, modifier = Modifier.weight(1f))
+          }
+
+          Button(
+            enabled = !isSavingCat,
+            onClick = {
+              if (isSavingCat) return@Button
+              if (name.isBlank()) {
+                catSaveState = SaveFeedbackState.Error("Please enter a Category Name before saving.")
+                return@Button
               }
-            ) { Text("Add Category") }
+              scope.launch {
+                val cleanName = name.trim()
+                catSaveState = SaveFeedbackState.Saving("Saving category & syncing...")
+                delay(180)
+                val base = editingCat
+                onSaveCategory(
+                  CategoryItem(
+                    id = base?.id ?: "cat_${System.currentTimeMillis()}",
+                    name = cleanName,
+                    iconName = iconName.trim().ifBlank { "gift" },
+                    imageResName = base?.imageResName.orEmpty(),
+                    imageUri = thumbUri,
+                    bannerImageUri = bannerImgUri,
+                    bannerTitle = bannerTitle.trim(),
+                    bannerSubtitle = bannerSubtitle.trim(),
+                    badge = badge.trim(),
+                    tagline = tagline.trim(),
+                    isEnabled = base?.isEnabled ?: true,
+                    sortOrder = base?.sortOrder ?: database.categories.size,
+                  )
+                )
+                loadIntoForm(null)
+                catSaveState = SaveFeedbackState.Success("Category \"$cleanName\" saved & synced live!")
+                onShowMessage("Category saved!")
+              }
+            },
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            if (isSavingCat) {
+              CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+              Spacer(Modifier.width(6.dp))
+              Text("Saving...")
+            } else {
+              Text(if (editingCat == null) "Add Category" else "Update Category")
+            }
           }
         }
       }
     }
+
     items(database.categories.sortedBy { it.sortOrder }, key = { it.id }) { cat ->
       Surface(color = Color.White, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color(0xFFE7E5E4))) {
-        Row(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          GiftMediaImage(cat.imageUri, cat.imageResName, cat.name, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
           Column(modifier = Modifier.weight(1f)) {
             Text(cat.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Text("ID: ${cat.id} • Icon: ${cat.iconName}", style = MaterialTheme.typography.labelSmall)
+            Text(
+              "Icon: ${cat.iconName}" + if (cat.bannerTitle.isNotBlank()) " • ${cat.bannerTitle}" else "",
+              style = MaterialTheme.typography.labelSmall,
+            )
           }
+          Switch(
+            checked = cat.isEnabled,
+            onCheckedChange = { onSaveCategory(cat.copy(isEnabled = it)) },
+          )
           if (cat.id != "all") {
+            IconButton(onClick = { loadIntoForm(cat) }) { Icon(Icons.Rounded.Edit, contentDescription = "Edit") }
             IconButton(onClick = { onMoveCategory(cat.id, -1) }) { Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Up") }
             IconButton(onClick = { onMoveCategory(cat.id, 1) }) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Down") }
-            IconButton(onClick = { onDeleteCategory(cat.id) }) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = Color(0xFFDC2626)) }
+            IconButton(onClick = { onDeleteCategory(cat.id); onShowMessage("Category deleted") }) {
+              Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = Color(0xFFDC2626))
+            }
           }
         }
       }
@@ -100,113 +197,99 @@ fun AdminCategoriesTab(
 @Composable
 fun AdminOffersTab(
   database: StoreDatabase,
-  onSaveBanner: (HeroBanner) -> Unit,
-  onDeleteBanner: (String) -> Unit,
-  onMoveBanner: (String, Int) -> Unit,
-  onSaveWelcomeSlide: (WelcomeSlide) -> Unit,
-  onDeleteWelcomeSlide: (String) -> Unit,
+  activeAdmin: AdminStaff,
   onUpdateFeaturedDiscount: (FeaturedDiscountConfig) -> Unit,
   onPersistMedia: (Uri) -> String,
+  onShowMessage: (String) -> Unit,
 ) {
-  var bTitle by remember { mutableStateOf("") }
-  var bSub by remember { mutableStateOf("") }
-  var bBadge by remember { mutableStateOf("NEW OFFER") }
-  var bUri by remember { mutableStateOf("") }
-  var bIsVideo by remember { mutableStateOf(false) }
+  if (!activeAdmin.hasPerm(AdminPermissions.DISCOUNTS_MANAGE)) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+      Text("You do not have permission (discounts:manage) to manage offers.")
+    }
+    return
+  }
 
-  var fdTitle by remember(database.shopConfig.featuredDiscount) { mutableStateOf(database.shopConfig.featuredDiscount.title) }
-  var fdSub by remember(database.shopConfig.featuredDiscount) { mutableStateOf(database.shopConfig.featuredDiscount.subtitle) }
-  var fdBadge by remember(database.shopConfig.featuredDiscount) { mutableStateOf(database.shopConfig.featuredDiscount.badge) }
-
-  var wsTitle by remember { mutableStateOf("") }
-  var wsSub by remember { mutableStateOf("") }
+  val fd = database.shopConfig.featuredDiscount
+  var enabled by remember(fd) { mutableStateOf(fd.enabled) }
+  var pct by remember(fd) { mutableStateOf(fd.discountPercent.toString()) }
+  var badge by remember(fd) { mutableStateOf(fd.badge) }
+  var title by remember(fd) { mutableStateOf(fd.title) }
+  var subtitle by remember(fd) { mutableStateOf(fd.subtitle) }
+  var bannerUrl by remember(fd) { mutableStateOf(fd.bannerUrl) }
+  var targetCat by remember(fd) { mutableStateOf(fd.targetCategoryId) }
+  var annActive by remember(fd) { mutableStateOf(fd.isAnnouncementActive) }
+  var annText by remember(fd) { mutableStateOf(fd.announcementText) }
 
   val bannerPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-    if (uri != null) bUri = onPersistMedia(uri)
+    if (uri != null) bannerUrl = onPersistMedia(uri)
   }
+
+  val scope = rememberCoroutineScope()
+  var offersSaveState by remember { mutableStateOf<SaveFeedbackState>(SaveFeedbackState.Idle) }
+  val isSavingOffers = offersSaveState is SaveFeedbackState.Saving
 
   LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
     item {
       Surface(color = Color.White, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color(0xFFE7E5E4))) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text("Hero Banners (${database.banners.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-          OutlinedTextField(value = bTitle, onValueChange = { bTitle = it }, label = { Text("Banner Title") }, modifier = Modifier.fillMaxWidth())
-          OutlinedTextField(value = bSub, onValueChange = { bSub = it }, label = { Text("Subtitle") }, modifier = Modifier.fillMaxWidth())
-          OutlinedTextField(value = bBadge, onValueChange = { bBadge = it }, label = { Text("Badge Text") }, modifier = Modifier.fillMaxWidth())
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = bIsVideo, onClick = { bIsVideo = !bIsVideo }, label = { Text("Video Banner") })
-            OutlinedButton(onClick = { bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }) {
-              Text(if (bUri.isBlank()) "Pick Image/Video" else "Media Ready")
-            }
-            Button(
-              onClick = {
-                if (bTitle.isNotBlank()) {
-                  onSaveBanner(
-                    HeroBanner(
-                      id = "ban_${System.currentTimeMillis()}",
-                      title = bTitle.trim(),
-                      subtitle = bSub.trim(),
-                      badgeText = bBadge.trim(),
-                      mediaType = if (bIsVideo) BannerMediaType.VIDEO else BannerMediaType.IMAGE,
-                      imageResName = "img_hero_gifts",
-                      mediaUri = bUri,
-                      sortOrder = database.banners.size,
-                    )
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Featured Mega Discount Offer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Switch(checked = enabled, onCheckedChange = { enabled = it })
+          }
+          OutlinedTextField(value = pct, onValueChange = { pct = it.filter { c -> c.isDigit() }.take(2) }, label = { Text("Featured Discount %") }, modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = badge, onValueChange = { badge = it }, label = { Text("Badge Text (e.g. MEGA FESTIVAL OFFER)") }, modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Featured Discount Title") }, modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = subtitle, onValueChange = { subtitle = it }, label = { Text("Featured Discount Subtitle") }, modifier = Modifier.fillMaxWidth())
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(value = bannerUrl, onValueChange = { bannerUrl = it }, label = { Text("Offer Banner URL / Photo") }, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("Pick") }
+          }
+          OutlinedTextField(value = targetCat, onValueChange = { targetCat = it }, label = { Text("Target Category ID") }, modifier = Modifier.fillMaxWidth())
+        }
+      }
+    }
+
+    item {
+      Surface(color = Color.White, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color(0xFFE7E5E4))) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Storefront Announcement Bar", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Switch(checked = annActive, onCheckedChange = { annActive = it })
+          }
+          OutlinedTextField(value = annText, onValueChange = { annText = it }, label = { Text("Announcement Bar Text") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+          InlineSaveFeedbackBanner(state = offersSaveState, onDismiss = { offersSaveState = SaveFeedbackState.Idle })
+          Button(
+            enabled = !isSavingOffers,
+            onClick = {
+              if (isSavingOffers) return@Button
+              scope.launch {
+                offersSaveState = SaveFeedbackState.Saving("Saving offers & syncing...")
+                delay(180)
+                onUpdateFeaturedDiscount(
+                  fd.copy(
+                    enabled = enabled,
+                    discountPercent = pct.toIntOrNull() ?: 45,
+                    badge = badge.trim(),
+                    title = title.trim(),
+                    subtitle = subtitle.trim(),
+                    bannerUrl = bannerUrl.trim(),
+                    targetCategoryId = targetCat.trim().ifBlank { "all" },
+                    isAnnouncementActive = annActive,
+                    announcementText = annText.trim(),
                   )
-                  bTitle = ""; bSub = ""; bUri = ""
-                }
+                )
+                offersSaveState = SaveFeedbackState.Success("Offers & announcement bar saved & synced live!")
+                onShowMessage("Offers & announcement bar saved!")
               }
-            ) { Text("Add") }
-          }
-        }
-      }
-    }
-    items(database.banners.sortedBy { it.sortOrder }, key = { it.id }) { ban ->
-      Surface(color = Color.White, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color(0xFFE7E5E4))) {
-        Row(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(ban.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Text("${ban.mediaType.name} • ${ban.badgeText}", style = MaterialTheme.typography.labelSmall)
-          }
-          IconButton(onClick = { onMoveBanner(ban.id, -1) }) { Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Up") }
-          IconButton(onClick = { onMoveBanner(ban.id, 1) }) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Down") }
-          IconButton(onClick = { onDeleteBanner(ban.id) }) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = Color(0xFFDC2626)) }
-        }
-      }
-    }
-    item {
-      Surface(color = Color.White, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color(0xFFE7E5E4))) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text("Featured Mega Discount Banner", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-          OutlinedTextField(value = fdBadge, onValueChange = { fdBadge = it }, label = { Text("Badge") }, modifier = Modifier.fillMaxWidth())
-          OutlinedTextField(value = fdTitle, onValueChange = { fdTitle = it }, label = { Text("Title") }, modifier = Modifier.fillMaxWidth())
-          OutlinedTextField(value = fdSub, onValueChange = { fdSub = it }, label = { Text("Subtitle") }, modifier = Modifier.fillMaxWidth())
-          Button(
-            onClick = {
-              onUpdateFeaturedDiscount(database.shopConfig.featuredDiscount.copy(badge = fdBadge, title = fdTitle, subtitle = fdSub))
-            }
-          ) { Text("Save Featured Banner") }
-        }
-      }
-    }
-    item {
-      Surface(color = Color.White, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color(0xFFE7E5E4))) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text("Welcome Intro Slides (${database.welcomeSlides.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-          OutlinedTextField(value = wsTitle, onValueChange = { wsTitle = it }, label = { Text("Slide Title") }, modifier = Modifier.fillMaxWidth())
-          OutlinedTextField(value = wsSub, onValueChange = { wsSub = it }, label = { Text("Slide Subtitle") }, modifier = Modifier.fillMaxWidth())
-          Button(
-            onClick = {
-              if (wsTitle.isNotBlank()) {
-                onSaveWelcomeSlide(WelcomeSlide("ws_${System.currentTimeMillis()}", wsTitle, wsSub, "FEATURED", "img_hero_gifts"))
-                wsTitle = ""; wsSub = ""
-              }
-            }
-          ) { Text("Add Welcome Slide") }
-          database.welcomeSlides.forEach { ws ->
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-              Text(ws.title, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-              IconButton(onClick = { onDeleteWelcomeSlide(ws.id) }) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = Color(0xFFDC2626)) }
+            },
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            if (isSavingOffers) {
+              CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+              Spacer(Modifier.width(6.dp))
+              Text("Saving...")
+            } else {
+              Text("Save Offers & Announcement")
             }
           }
         }
@@ -216,23 +299,66 @@ fun AdminOffersTab(
 }
 
 @Composable
-fun AdminSellersTab(database: StoreDatabase, repository: StoreRepository) {
+fun AdminSellersTab(
+  database: StoreDatabase,
+  repository: StoreRepository,
+  onShowMessage: (String) -> Unit,
+) {
+  val context = LocalContext.current
+  var editingSeller by remember { mutableStateOf<SellerAccount?>(null) }
+  var showSellerDialog by remember { mutableStateOf(false) }
+  var sellerSaveState by remember { mutableStateOf<SaveFeedbackState>(SaveFeedbackState.Idle) }
+
   LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    item {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        InlineSaveFeedbackBanner(state = sellerSaveState, onDismiss = { sellerSaveState = SaveFeedbackState.Idle })
+        Button(
+          onClick = { editingSeller = null; showSellerDialog = true },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Icon(Icons.Rounded.PersonAdd, contentDescription = null)
+          Spacer(Modifier.width(6.dp))
+          Text("Add Partner Seller")
+        }
+      }
+    }
+
     if (database.sellers.isEmpty()) {
       item { Text("No partner sellers registered yet.") }
     } else {
       items(database.sellers, key = { it.id }) { s ->
         val (currCycle, prevCycle) = remember(database.orders, s) { repository.computeSellerSettlementCycles(s) }
-        var commInput by remember(s.id) { mutableStateOf(s.commissionPercent.toInt().toString()) }
+        var commInput by remember(s.id, s.commissionPercent) { mutableStateOf(s.commissionPercent.toInt().toString()) }
+        val loginInstructions =
+          "Hi ${s.ownerName}! Your Seller Portal for ${s.shopName} on ${database.shopConfig.shopName} is ready.\n" +
+            "Username: ${s.username} | Mobile: ${s.phone} | Status: ${s.status.label}\n" +
+            "Open the Seller Hub in the ${database.shopConfig.shopName} app to list products and manage orders."
+
         Surface(color = Color.White, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, Color(0xFFE7E5E4))) {
           Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-              Column {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+              Column(modifier = Modifier.weight(1f)) {
                 Text(s.shopName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("Owner: ${s.ownerName} • ${s.phone}", style = MaterialTheme.typography.bodySmall)
+                Text("Owner: ${s.ownerName} • @${s.username} • ${s.phone}", style = MaterialTheme.typography.bodySmall)
+                if (s.upiId.isNotBlank() || s.bankAccount.isNotBlank() || s.panNumber.isNotBlank()) {
+                  Text(
+                    "UPI: ${s.upiId.ifBlank { "-" }} | Bank: ${s.bankAccount.ifBlank { "-" }} (${s.ifscCode.ifBlank { "-" }}) | PAN: ${s.panNumber.ifBlank { "-" }}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
               }
-              Text(s.status.label, style = MaterialTheme.typography.labelLarge, color = if (s.status == SellerStatus.ACTIVE) SuccessGreen else Color(0xFFB45309))
+              Row {
+                IconButton(onClick = { editingSeller = s; showSellerDialog = true }) {
+                  Icon(Icons.Rounded.Edit, contentDescription = "Edit Seller")
+                }
+                IconButton(onClick = { repository.deleteSeller(s.id); onShowMessage("Seller removed") }) {
+                  Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Seller", tint = Color(0xFFDC2626))
+                }
+              }
             }
+
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
               SellerStatus.entries.forEach { st ->
                 FilterChip(
@@ -242,340 +368,173 @@ fun AdminSellersTab(database: StoreDatabase, repository: StoreRepository) {
                 )
               }
             }
+
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               OutlinedTextField(
                 value = commInput,
                 onValueChange = { commInput = it.filter { c -> c.isDigit() }.take(2) },
                 label = { Text("Comm %") },
-                modifier = Modifier.width(100.dp),
+                modifier = Modifier.width(96.dp),
                 singleLine = true,
               )
-              Button(onClick = { repository.updateSellerAdminSettings(s.id, s.status, commInput.toDoubleOrNull() ?: s.commissionPercent, s.canAddProductVideos) }) {
-                Text("Save %")
-              }
+              Button(onClick = {
+                val pctVal = commInput.toDoubleOrNull() ?: s.commissionPercent
+                repository.updateSellerAdminSettings(s.id, s.status, pctVal, s.canAddProductVideos)
+                sellerSaveState = SaveFeedbackState.Success("${s.shopName} commission updated to ${pctVal.toInt()}%!")
+                onShowMessage("Commission updated")
+              }) { Text("Save %") }
               Spacer(Modifier.weight(1f))
               Text("Videos", style = MaterialTheme.typography.labelMedium)
               Switch(
                 checked = s.canAddProductVideos,
-                onCheckedChange = { repository.updateSellerAdminSettings(s.id, s.status, s.commissionPercent, it) },
+                onCheckedChange = {
+                  repository.updateSellerAdminSettings(s.id, s.status, s.commissionPercent, it)
+                  sellerSaveState = SaveFeedbackState.Success("${s.shopName} video setting synced.")
+                },
               )
             }
-            HorizontalDivider()
-            listOf(currCycle, prevCycle).forEach { cy ->
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("${cy.cycleLabel}: Net ₹${cy.netPayout.toInt()} (${cy.orderCount} orders)", style = MaterialTheme.typography.bodySmall)
-                if (cy.isPaid) {
-                  Text("PAID", color = SuccessGreen, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                } else {
-                  TextButton(onClick = { repository.markSellerCyclePaid(s.id, cy.cycleId) }) { Text("Mark Paid") }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}
 
-@Composable
-fun AdminThemesTab(themeConfig: ThemeConfig, onUpdateTheme: (ThemeConfig) -> Unit) {
-  var primaryHex by remember(themeConfig) { mutableStateOf(themeConfig.primaryHex) }
-  var secondaryHex by remember(themeConfig) { mutableStateOf(themeConfig.secondaryHex) }
-  var buttonHex by remember(themeConfig) { mutableStateOf(themeConfig.buttonHex) }
-  var bgHex by remember(themeConfig) { mutableStateOf(themeConfig.backgroundHex) }
-  var textHex by remember(themeConfig) { mutableStateOf(themeConfig.textHex) }
-
-  LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    item {
-      Text("One-Click Storefront Palettes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-      Spacer(Modifier.height(8.dp))
-      LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(StoreThemePresets) { preset ->
-          Surface(
-            color = Color.White,
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(if (preset.name == themeConfig.presetName) 2.dp else 1.dp, parseHexColor(preset.primaryHex)),
-            modifier = Modifier.clickable {
-              onUpdateTheme(
-                ThemeConfig(preset.name, preset.primaryHex, preset.secondaryHex, preset.buttonHex, preset.backgroundHex, preset.textHex)
-              )
-            },
-          ) {
-            Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(Modifier.size(20.dp).clip(CircleShape).background(parseHexColor(preset.primaryHex)))
-                Box(Modifier.size(20.dp).clip(CircleShape).background(parseHexColor(preset.secondaryHex)))
-                Box(Modifier.size(20.dp).clip(CircleShape).background(parseHexColor(preset.buttonHex)))
-              }
-              Text(preset.name, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-            }
-          }
-        }
-      }
-    }
-    item {
-      Surface(color = Color.White, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color(0xFFE7E5E4))) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text("Custom Hex Colors", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-          OutlinedTextField(value = primaryHex, onValueChange = { primaryHex = it }, label = { Text("Primary Color Hex") }, modifier = Modifier.fillMaxWidth())
-          OutlinedTextField(value = secondaryHex, onValueChange = { secondaryHex = it }, label = { Text("Secondary Color Hex") }, modifier = Modifier.fillMaxWidth())
-          OutlinedTextField(value = buttonHex, onValueChange = { buttonHex = it }, label = { Text("Button Color Hex") }, modifier = Modifier.fillMaxWidth())
-          OutlinedTextField(value = bgHex, onValueChange = { bgHex = it }, label = { Text("Background Color Hex") }, modifier = Modifier.fillMaxWidth())
-          OutlinedTextField(value = textHex, onValueChange = { textHex = it }, label = { Text("Text Color Hex") }, modifier = Modifier.fillMaxWidth())
-          Button(onClick = { onUpdateTheme(ThemeConfig("Custom", primaryHex, secondaryHex, buttonHex, bgHex, textHex)) }) {
-            Text("Apply Custom Theme")
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-fun AdminHomepageTab(sections: HomepageSectionsConfig, onSaveSections: (HomepageSectionsConfig) -> Unit) {
-  var state by remember(sections) { mutableStateOf(sections) }
-  var heroSec by remember(sections) { mutableStateOf((sections.heroIntervalMs / 1000L).toString()) }
-  var welcomeSec by remember(sections) { mutableStateOf((sections.welcomeSlideDurationMs / 1000.0).toString()) }
-
-  LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    item {
-      val toggles = listOf(
-        Triple("Welcome Full-Screen Intro", state.showWelcomeIntro) { v: Boolean -> state = state.copy(showWelcomeIntro = v) },
-        Triple("Pure Design Banner Mode (No Text Overlay)", state.pureDesignBannerMode) { v: Boolean -> state = state.copy(pureDesignBannerMode = v) },
-        Triple("Trust Badges Strip", state.showTrustBadges) { v: Boolean -> state = state.copy(showTrustBadges = v) },
-        Triple("Best Deals Section", state.showBestDeals) { v: Boolean -> state = state.copy(showBestDeals = v) },
-        Triple("Dual Promo Banners", state.showDualPromo) { v: Boolean -> state = state.copy(showDualPromo = v) },
-        Triple("Top Categories Grid", state.showTopCategories) { v: Boolean -> state = state.copy(showTopCategories = v) },
-        Triple("Owner Trust Badge Section", state.showOwnerBadge) { v: Boolean -> state = state.copy(showOwnerBadge = v) },
-        Triple("Featured Mega Discount Banner", state.showFeaturedDiscount) { v: Boolean -> state = state.copy(showFeaturedDiscount = v) },
-        Triple("Why Customers Love Us Section", state.showWhyLoveUs) { v: Boolean -> state = state.copy(showWhyLoveUs = v) },
-      )
-      toggles.forEach { (label, checked, onChange) ->
-        Surface(color = Color.White, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-          Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Switch(checked = checked, onCheckedChange = onChange)
-          }
-        }
-      }
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(value = heroSec, onValueChange = { heroSec = it }, label = { Text("Hero Slide (sec)") }, modifier = Modifier.weight(1f))
-        OutlinedTextField(value = welcomeSec, onValueChange = { welcomeSec = it }, label = { Text("Welcome Slide (sec)") }, modifier = Modifier.weight(1f))
-      }
-      Spacer(Modifier.height(10.dp))
-      Button(
-        onClick = {
-          onSaveSections(
-            state.copy(
-              heroIntervalMs = ((heroSec.toLongOrNull() ?: 4L) * 1000L).coerceIn(2000L, 12000L),
-              welcomeSlideDurationMs = (((welcomeSec.toDoubleOrNull() ?: 2.5) * 1000.0).toLong()).coerceIn(1200L, 8000L),
-            )
-          )
-        },
-        modifier = Modifier.fillMaxWidth(),
-      ) { Text("Save Homepage Configuration") }
-    }
-  }
-}
-
-@Composable
-fun AdminBrandingTab(
-  shopConfig: ShopConfig,
-  onSaveConfig: (ShopConfig) -> Unit,
-  onPersistMedia: (Uri) -> String,
-  onShowMessage: (String) -> Unit,
-) {
-  var cfg by remember(shopConfig) { mutableStateOf(shopConfig) }
-  val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-    if (uri != null) cfg = cfg.copy(logoUri = onPersistMedia(uri))
-  }
-
-  LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-    item {
-      OutlinedTextField(value = cfg.shopName, onValueChange = { cfg = cfg.copy(shopName = it) }, label = { Text("Shop Name") }, modifier = Modifier.fillMaxWidth())
-      OutlinedTextField(value = cfg.tagline, onValueChange = { cfg = cfg.copy(tagline = it) }, label = { Text("Tagline") }, modifier = Modifier.fillMaxWidth())
-      OutlinedTextField(value = cfg.ownerName, onValueChange = { cfg = cfg.copy(ownerName = it) }, label = { Text("Owner Name") }, modifier = Modifier.fillMaxWidth())
-      OutlinedTextField(value = cfg.phone, onValueChange = { cfg = cfg.copy(phone = it) }, label = { Text("Store Phone") }, modifier = Modifier.fillMaxWidth())
-      OutlinedTextField(value = cfg.whatsapp, onValueChange = { cfg = cfg.copy(whatsapp = it) }, label = { Text("WhatsApp Number") }, modifier = Modifier.fillMaxWidth())
-      OutlinedTextField(value = cfg.email, onValueChange = { cfg = cfg.copy(email = it) }, label = { Text("Support Email") }, modifier = Modifier.fillMaxWidth())
-      OutlinedTextField(value = cfg.address, onValueChange = { cfg = cfg.copy(address = it) }, label = { Text("Store Address") }, modifier = Modifier.fillMaxWidth())
-      OutlinedTextField(value = cfg.websiteUrl, onValueChange = { cfg = cfg.copy(websiteUrl = it) }, label = { Text("Custom Website URL (for QR)") }, modifier = Modifier.fillMaxWidth())
-
-      Spacer(Modifier.height(8.dp))
-      Text("Logo Shape & Size", style = MaterialTheme.typography.titleSmall)
-      LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(LogoShape.entries) { shape ->
-          FilterChip(selected = cfg.logoShape == shape, onClick = { cfg = cfg.copy(logoShape = shape) }, label = { Text(shape.label) })
-        }
-      }
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
-          Text("Upload Custom Logo")
-        }
-        Text("Border")
-        Switch(checked = cfg.logoBorder, onCheckedChange = { cfg = cfg.copy(logoBorder = it) })
-      }
-      Slider(
-        value = cfg.logoHeightDp.toFloat(),
-        onValueChange = { cfg = cfg.copy(logoHeightDp = it.toInt()) },
-        valueRange = 30f..54f,
-      )
-      Button(
-        onClick = { onSaveConfig(cfg); onShowMessage("Branding updated!") },
-        modifier = Modifier.fillMaxWidth(),
-      ) { Text("Save Store Branding") }
-    }
-  }
-}
-
-@Composable
-fun AdminSettingsTab(
-  database: StoreDatabase,
-  activeAdmin: AdminStaff,
-  repository: StoreRepository,
-  onSendTestSms: (String, String, (Boolean, String) -> Unit) -> Unit,
-  onShowMessage: (String) -> Unit,
-) {
-  var cfg by remember(database.shopConfig) { mutableStateOf(database.shopConfig) }
-  var freeAbove by remember(database.shopConfig) { mutableStateOf(database.shopConfig.freeDeliveryAbove.toInt().toString()) }
-  var defCharge by remember(database.shopConfig) { mutableStateOf(database.shopConfig.defaultDeliveryCharge.toInt().toString()) }
-  var testPhone by remember { mutableStateOf(database.shopConfig.phone) }
-  var smsResult by remember { mutableStateOf("") }
-
-  // Staff creation
-  var staffUser by remember { mutableStateOf("") }
-  var staffName by remember { mutableStateOf("") }
-  var staffPin by remember { mutableStateOf("") }
-  var staffPerms by remember { mutableStateOf(setOf(AdminPermissions.ORDERS_VIEW, AdminPermissions.PRODUCTS_MANAGE)) }
-  var newOwnerPin by remember { mutableStateOf("") }
-
-  LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    item {
-      Surface(color = Color.White, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color(0xFFE7E5E4))) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text("Delivery & Payment Gateways", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-          OutlinedTextField(value = cfg.upiId, onValueChange = { cfg = cfg.copy(upiId = it) }, label = { Text("Store UPI ID") }, modifier = Modifier.fillMaxWidth())
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = freeAbove, onValueChange = { freeAbove = it.filter { c -> c.isDigit() } }, label = { Text("Free Above ₹") }, modifier = Modifier.weight(1f))
-            OutlinedTextField(value = defCharge, onValueChange = { defCharge = it.filter { c -> c.isDigit() } }, label = { Text("Delivery ₹") }, modifier = Modifier.weight(1f))
-          }
-          val pg = cfg.paymentGateways
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(selected = pg.codEnabled, onClick = { cfg = cfg.copy(paymentGateways = pg.copy(codEnabled = !pg.codEnabled)) }, label = { Text("COD") })
-            FilterChip(selected = pg.upiEnabled, onClick = { cfg = cfg.copy(paymentGateways = pg.copy(upiEnabled = !pg.upiEnabled)) }, label = { Text("UPI") })
-            FilterChip(selected = pg.razorpayEnabled, onClick = { cfg = cfg.copy(paymentGateways = pg.copy(razorpayEnabled = !pg.razorpayEnabled)) }, label = { Text("Razorpay") })
-          }
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(selected = pg.phonePeEnabled, onClick = { cfg = cfg.copy(paymentGateways = pg.copy(phonePeEnabled = !pg.phonePeEnabled)) }, label = { Text("PhonePe") })
-            FilterChip(selected = pg.cashfreeEnabled, onClick = { cfg = cfg.copy(paymentGateways = pg.copy(cashfreeEnabled = !pg.cashfreeEnabled)) }, label = { Text("Cashfree") })
-            FilterChip(selected = pg.whatsappOrderEnabled, onClick = { cfg = cfg.copy(paymentGateways = pg.copy(whatsappOrderEnabled = !pg.whatsappOrderEnabled)) }, label = { Text("WhatsApp") })
-          }
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            Text("Global Seller Video Uploads", style = MaterialTheme.typography.bodyMedium)
-            Switch(checked = cfg.globalSellerVideoEnabled, onCheckedChange = { cfg = cfg.copy(globalSellerVideoEnabled = it) })
-          }
-        }
-      }
-    }
-
-    item {
-      Surface(color = Color.White, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color(0xFFE7E5E4))) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text("Courier API & Fast2SMS OTP Gateway", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = cfg.senderPincode, onValueChange = { cfg = cfg.copy(senderPincode = it.take(6)) }, label = { Text("Sender Pincode") }, modifier = Modifier.weight(1f))
-            OutlinedTextField(value = cfg.courierApiKey, onValueChange = { cfg = cfg.copy(courierApiKey = it) }, label = { Text("Courier API Key") }, modifier = Modifier.weight(1f))
-          }
-          OutlinedTextField(value = cfg.fast2SmsApiKey, onValueChange = { cfg = cfg.copy(fast2SmsApiKey = it) }, label = { Text("Fast2SMS API Key") }, modifier = Modifier.fillMaxWidth())
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = testPhone, onValueChange = { testPhone = it.take(10) }, label = { Text("Test SMS Phone") }, modifier = Modifier.weight(1f))
-            Button(
-              onClick = {
-                onSendTestSms(cfg.fast2SmsApiKey, testPhone) { _, msg -> smsResult = msg }
-              }
-            ) { Text("Test SMS") }
-          }
-          if (smsResult.isNotBlank()) Text(smsResult, style = MaterialTheme.typography.bodySmall)
-          Button(
-            onClick = {
-              repository.updateShopConfig {
-                cfg.copy(
-                  freeDeliveryAbove = freeAbove.toDoubleOrNull() ?: 499.0,
-                  defaultDeliveryCharge = defCharge.toDoubleOrNull() ?: 49.0,
-                )
-              }
-              onShowMessage("Store settings saved!")
-            },
-            modifier = Modifier.fillMaxWidth(),
-          ) { Text("Save All Settings") }
-        }
-      }
-    }
-
-    if (activeAdmin.role == AdminRole.OWNER) {
-      item {
-        Surface(color = Color.White, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color(0xFFE7E5E4))) {
-          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Owner Security & Staff Admins", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-              OutlinedTextField(value = newOwnerPin, onValueChange = { newOwnerPin = it }, label = { Text("New Owner PIN") }, modifier = Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
               Button(
+                onClick = { openWhatsAppMessage(context, s.phone, loginInstructions) },
+                colors = ButtonDefaults.buttonColors(containerColor = WhatsAppGreen),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+              ) {
+                Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("WhatsApp Login", style = MaterialTheme.typography.labelSmall)
+              }
+              OutlinedButton(
                 onClick = {
-                  if (repository.setupOwnerPin(newOwnerPin, cfg.ownerName)) {
-                    newOwnerPin = ""
-                    onShowMessage("Owner PIN updated!")
-                  }
-                }
-              ) { Text("Update PIN") }
-            }
-            HorizontalDivider()
-            Text("Create Staff Admin", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              OutlinedTextField(value = staffUser, onValueChange = { staffUser = it }, label = { Text("Username") }, modifier = Modifier.weight(1f))
-              OutlinedTextField(value = staffName, onValueChange = { staffName = it }, label = { Text("Name") }, modifier = Modifier.weight(1f))
-            }
-            OutlinedTextField(value = staffPin, onValueChange = { staffPin = it }, label = { Text("Staff PIN (4+ digits)") }, modifier = Modifier.fillMaxWidth())
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-              items(AdminPermissions.ALL) { (key, label) ->
-                FilterChip(
-                  selected = staffPerms.contains(key),
-                  onClick = { staffPerms = if (staffPerms.contains(key)) staffPerms - key else staffPerms + key },
-                  label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                )
+                  copyToClipboard(context, "Seller Login", loginInstructions)
+                  onShowMessage("Seller login instructions copied!")
+                },
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+              ) {
+                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Copy Login Info", style = MaterialTheme.typography.labelSmall)
               }
             }
-            Button(
-              onClick = {
-                if (staffUser.isNotBlank() && staffPin.length >= 4) {
-                  repository.createOrUpdateStaffAdmin(staffUser, staffName.ifBlank { staffUser }, staffPin, staffPerms)
-                  staffUser = ""; staffName = ""; staffPin = ""
-                  onShowMessage("Staff admin created!")
-                }
-              }
-            ) { Text("Add Staff Admin") }
-            database.adminStaff.filter { it.role == AdminRole.STAFF }.forEach { st ->
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("${st.displayName} (@${st.username}) • ${st.permissions.size} perms", style = MaterialTheme.typography.bodySmall)
-                IconButton(onClick = { repository.deleteStaffAdmin(st.id) }) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove", tint = Color(0xFFDC2626)) }
-              }
-            }
-          }
-        }
-      }
-    }
 
-    item {
-      Surface(color = Color.White, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color(0xFFE7E5E4))) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text("Persistent JSON Backups & Audit Logs", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-          Text(repository.getBackupFilePaths().joinToString(" • "), style = MaterialTheme.typography.labelSmall, color = SuccessGreen)
-          Spacer(Modifier.height(4.dp))
-          database.auditLogs.take(6).forEach { log ->
-            Text("• [${log.actor}] ${log.action}: ${log.details}", style = MaterialTheme.typography.labelSmall)
+            HorizontalDivider()
+            Text(
+              "Payout & Commission Ledger",
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              color = LocalStoreBrandColors.current.primary,
+            )
+            listOf(currCycle, prevCycle).forEach { cy ->
+              SellerPayoutBreakdownCard(
+                cycle = cy,
+                isBn = false,
+                showMarkPaidButton = true,
+                onMarkPaid = {
+                  repository.markSellerCyclePaid(s.id, cy.cycleId)
+                  sellerSaveState = SaveFeedbackState.Success("Marked ${s.shopName} cycle PAID (₹${cy.roundedNetPayable.toInt()}).")
+                  onShowMessage("Marked cycle paid!")
+                },
+              )
+            }
           }
         }
       }
     }
   }
+
+  if (showSellerDialog) {
+    SellerAdminEditorDialog(
+      initial = editingSeller,
+      onSave = { user, phone, pin, shop, owner, addr, upi, comm, video, st ->
+        val res = repository.saveSellerByAdmin(editingSeller?.id, user, phone, pin, shop, owner, addr, upi, comm, video, st)
+        onShowMessage(res.second)
+        if (res.first) {
+          showSellerDialog = false
+          sellerSaveState = SaveFeedbackState.Success("Seller \"$shop\" saved & synced live!")
+        }
+        res
+      },
+      onDismiss = { showSellerDialog = false },
+    )
+  }
+}
+
+@Composable
+private fun SellerAdminEditorDialog(
+  initial: SellerAccount?,
+  onSave: (String, String, String, String, String, String, String, Double, Boolean, SellerStatus) -> Pair<Boolean, String>,
+  onDismiss: () -> Unit,
+) {
+  val scope = rememberCoroutineScope()
+  var username by remember { mutableStateOf(initial?.username.orEmpty()) }
+  var phone by remember { mutableStateOf(initial?.phone.orEmpty()) }
+  var pin by remember { mutableStateOf("") }
+  var shopName by remember { mutableStateOf(initial?.shopName.orEmpty()) }
+  var ownerName by remember { mutableStateOf(initial?.ownerName.orEmpty()) }
+  var address by remember { mutableStateOf(initial?.pickupAddress.orEmpty()) }
+  var upiId by remember { mutableStateOf(initial?.upiId.orEmpty()) }
+  var comm by remember { mutableStateOf((initial?.commissionPercent ?: 10.0).toInt().toString()) }
+  var canVideo by remember { mutableStateOf(initial?.canAddProductVideos ?: true) }
+  var status by remember { mutableStateOf(initial?.status ?: SellerStatus.ACTIVE) }
+  var isSaving by remember { mutableStateOf(false) }
+  var errorMsg by remember { mutableStateOf("") }
+
+  AlertDialog(
+    onDismissRequest = { if (!isSaving) onDismiss() },
+    title = { Text(if (initial == null) "Add Partner Seller" else "Edit Seller") },
+    text = {
+      LazyColumn(modifier = Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (errorMsg.isNotBlank()) {
+          item {
+            InlineSaveFeedbackBanner(state = SaveFeedbackState.Error(errorMsg), onDismiss = { errorMsg = "" })
+          }
+        }
+        item {
+          OutlinedTextField(value = shopName, onValueChange = { shopName = it }, label = { Text("Store Name *") }, modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = ownerName, onValueChange = { ownerName = it }, label = { Text("Owner Name") }, modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Username *") }, modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = phone, onValueChange = { phone = it.filter { c -> c.isDigit() }.take(10) }, label = { Text("10-Digit Phone *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = pin, onValueChange = { pin = it }, label = { Text(if (initial == null) "PIN (4+ digits) *" else "New PIN (optional)") }, modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = upiId, onValueChange = { upiId = it }, label = { Text("UPI ID") }, modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Pickup Address") }, modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = comm, onValueChange = { comm = it.filter { c -> c.isDigit() }.take(2) }, label = { Text("Commission %") }, modifier = Modifier.fillMaxWidth())
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            Text("Allow Product Videos")
+            Switch(checked = canVideo, onCheckedChange = { canVideo = it })
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SellerStatus.entries.forEach { st ->
+              FilterChip(selected = status == st, onClick = { status = st }, label = { Text(st.name, style = MaterialTheme.typography.labelSmall) })
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        enabled = !isSaving,
+        onClick = {
+          if (isSaving) return@Button
+          scope.launch {
+            isSaving = true
+            delay(160)
+            val (ok, msg) = onSave(username, phone, pin, shopName, ownerName, address, upiId, comm.toDoubleOrNull() ?: 10.0, canVideo, status)
+            isSaving = false
+            if (!ok) errorMsg = msg
+          }
+        },
+      ) {
+        if (isSaving) {
+          CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+          Spacer(Modifier.width(6.dp))
+          Text("Saving...")
+        } else {
+          Text("Save Seller")
+        }
+      }
+    },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Cancel") } },
+  )
 }

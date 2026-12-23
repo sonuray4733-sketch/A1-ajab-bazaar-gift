@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>A1 Ajab Bazaar — Desktop Admin Console</title>
+  <style>
+    :root {
+      --navy: #0f172a;
+      --navy-2: #1e293b;
+      --gold: #f5b400;
+      --gold-dark: #b45309;
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --green: #059669;
+      --red: #dc2626;
+      --amber: #d97706;
+      --blue: #2563eb;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+    button, input, select, textarea { font: inherit; }
+    .hidden { display: none !important; }
+
+    /* Auth Screen */
+    .auth-shell { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: radial-gradient(circle at top right, #1e293b 0%, #0f172a 65%); }
+    .auth-card { width: 100%; max-width: 440px; background: #fff; border-radius: 18px; padding: 28px; box-shadow: 0 24px 60px rgba(0,0,0,0.35); }
+    .brand-badge { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: #fef3c7; color: #92400e; font-size: 12px; font-weight: 700; margin-bottom: 12px; }
+    .auth-card h1 { margin: 0 0 6px; font-size: 22px; }
+    .auth-card p { margin: 0 0 18px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+    .field label { font-size: 12px; font-weight: 600; color: #334155; }
+    .field input, .field select, .field textarea { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; color: var(--text); }
+    .field input:focus, .field select:focus, .field textarea:focus { outline: 2px solid #93c5fd; border-color: var(--blue); }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 14px; border-radius: 10px; border: 1px solid transparent; cursor: pointer; font-weight: 600; font-size: 13px; transition: opacity .15s, background .15s; }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-primary { background: var(--navy); color: #fff; width: 100%; }
+    .btn-gold { background: var(--gold); color: #1c1917; }
+    .btn-success { background: var(--green); color: #fff; }
+    .btn-danger { background: var(--red); color: #fff; }
+    .btn-outline { background: #fff; border-color: #cbd5e1; color: var(--text); }
+    .btn-sm { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
+    .alert { padding: 12px; border-radius: 10px; font-size: 12px; line-height: 1.45; margin-top: 12px; word-break: break-word; }
+    .alert-err { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+    .alert-ok { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
+
+    /* Desktop Shell */
+    .app-shell { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh; }
+    .sidebar { background: var(--navy); color: #fff; display: flex; flex-direction: column; padding: 18px 14px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+    .side-brand { display: flex; align-items: center; gap: 10px; padding: 4px 6px 14px; border-bottom: 1px solid rgba(255,255,255,0.1); margin-bottom: 12px; }
+    .side-logo { width: 38px; height: 38px; border-radius: 10px; background: #78350f; border: 1px solid var(--gold); display: grid; place-items: center; font-size: 18px; flex-shrink: 0; }
+    .side-brand strong { display: block; font-size: 14px; line-height: 1.2; }
+    .side-brand span { font-size: 11px; color: var(--gold); font-weight: 600; }
+    .nav-item { display: flex; align-items: center; justify-content: space-between; width: 100%; background: transparent; border: none; color: rgba(255,255,255,0.84); padding: 11px 12px; border-radius: 10px; cursor: pointer; text-align: left; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+    .nav-item:hover { background: rgba(255,255,255,0.08); }
+    .nav-item.active { background: var(--gold); color: #1c1917; font-weight: 800; }
+    .badge { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #ef4444; color: #fff; }
+    .nav-item.active .badge { background: #1c1917; color: #fff; }
+    .side-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.1); font-size: 12px; color: rgba(255,255,255,0.72); }
+
+    .main { display: flex; flex-direction: column; min-width: 0; }
+    .topbar { background: #fff; border-bottom: 1px solid var(--border); padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; position: sticky; top: 0; z-index: 10; }
+    .topbar h2 { margin: 0; font-size: 18px; }
+    .topbar small { color: var(--muted); font-size: 12px; }
+    .content { padding: 22px 24px; max-width: 1440px; width: 100%; }
+
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 18px; }
+    .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+    .kpi .lbl { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .kpi .val { font-size: 26px; font-weight: 800; margin-top: 6px; }
+    .kpi .sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; margin-bottom: 18px; }
+    .card-head { padding: 14px 16px; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .card-head h3 { margin: 0; font-size: 15px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .toolbar input, .toolbar select { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; background: #fff; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    th { background: #f8fafc; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); white-space: nowrap; }
+    tr:hover td { background: #f8fafc; }
+    .pill { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+    .pill-green { background: #d1fae5; color: #065f46; }
+    .pill-amber { background: #fef3c7; color: #92400e; }
+    .pill-red { background: #fee2e2; color: #991b1b; }
+    .pill-blue { background: #dbeafe; color: #1e40af; }
+    .form-grid { padding: 18px; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .toast { position: fixed; right: 20px; bottom: 20px; background: var(--navy); color: #fff; padding: 12px 16px; border-radius: 10px; font-size: 13px; font-weight: 600; box-shadow: 0 12px 30px rgba(0,0,0,0.28); z-index: 50; max-width: 380px; }
+    .empty { padding: 28px; text-align: center; color: var(--muted); font-size: 13px; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green); margin-right: 6px; }
+    @media (max-width: 900px) {
+      .app-shell { grid-template-columns: 1fr; }
+      .sidebar { position: static; height: auto; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Auth Gate -->
+  <div id="authScreen" class="auth-shell">
+    <div class="auth-card">
+      <div class="brand-badge">A1 Ajab Bazaar • Desktop Admin</div>
+      <h1>Owner / Admin Sign In</h1>
+      <p>Sign in with your authorized Firebase account. Access is verified strictly on the server via <strong>users/{uid}</strong> with <code>role = "owner"</code> or <code>"admin"</code>.</p>
+      <form id="loginForm">
+        <div class="field">
+          <label for="loginEmail">Authorized Email</label>
+          <input id="loginEmail" type="email" autocomplete="username" placeholder="name@example.com" required />
+        </div>
+        <div class="field">
+          <label for="loginPass">Password</label>
+          <input id="loginPass" type="password" autocomplete="current-password" placeholder="Enter Firebase password" required />
+        </div>
+        <button id="loginBtn" class="btn btn-primary" type="submit">Sign In to Desktop Console</button>
+      </form>
+      <div id="authMsg" class="alert alert-err hidden"></div>
+      <div id="signedOutRow" class="hidden" style="margin-top:10px; display:flex; gap:8px;">
+        <button id="refreshRoleBtn" class="btn btn-outline" type="button" style="flex:1;">Refresh Access</button>
+        <button id="forceSignOutBtn" class="btn btn-danger" type="button" style="flex:1;">Sign Out</button>
+      </div>
+      <p style="margin-top:14px; font-size:11px; color:#94a3b8;">Project: <code>a1-ajab-bazaar-gift-fbfd1</code> • DB: <code>(default)</code></p>
+    </div>
+  </div>
+
+  <!-- Main Desktop Console -->
+  <div id="appShell" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="side-brand">
+        <div class="side-logo">👑</div>
+        <div>
+          <strong id="brandName">A1 Ajab Bazaar</strong>
+          <span id="roleBadge">Owner Console</span>
+        </div>
+      </div>
+      <nav id="sidebarNav">
+        <button class="nav-item active" data-tab="dashboard"><span>Dashboard</span></button>
+        <button class="nav-item" data-tab="orders"><span>Orders</span><span id="badgeOrders" class="badge hidden">0</span></button>
+        <button class="nav-item" data-tab="products"><span>Products</span><span id="badgeProducts" class="badge hidden">0</span></button>
+        <button class="nav-item" data-tab="sellers"><span>Sellers</span><span id="badgeSellers" class="badge hidden">0</span></button>
+        <button class="nav-item" data-tab="customers"><span>Customers</span></button>
+        <button class="nav-item" data-tab="chats"><span>Support Chats</span></button>
+        <button class="nav-item" data-tab="settings"><span>Store Settings</span></button>
+      </nav>
+      <div class="side-foot">
+        <div id="adminAccountLabel" style="margin-bottom:8px; word-break:break-all;"></div>
+        <button id="signOutBtn" class="btn btn-danger btn-sm" style="width:100%;">Sign Out</button>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <div>
+          <h2 id="pageTitle">Dashboard</h2>
+          <small><span class="status-dot"></span>Live sync • <code>a1-ajab-bazaar-gift-fbfd1</code></small>
+        </div>
+        <div class="toolbar">
+          <button id="refreshDataBtn" class="btn btn-outline btn-sm" type="button">Refresh Role Token</button>
+        </div>
+      </header>
+      <main id="contentArea" class="content"></main>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
+    import {
+      getAuth,
+      onAuthStateChanged,
+      signInWithEmailAndPassword,
+      signOut
+    } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+    import {
+      getFirestore,
+      collection,
+      doc,
+      getDocFromServer,
+      setDoc,
+      updateDoc,
+      onSnapshot,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyDFRTT4WsZY2OK2adFPyVaV2mwtEKFvCLY",
+      authDomain: "a1-ajab-bazaar-gift-fbfd1.firebaseapp.com",
+      projectId: "a1-ajab-bazaar-gift-fbfd1",
+      storageBucket: "a1-ajab-bazaar-gift-fbfd1.firebasestorage.app",
+      messagingSenderId: "36974256271",
+      appId: "1:36974256271:web:260ee881021f484f20d0fa",
+      measurementId: "G-SCH9915ZBG"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    const state = {
+      tab: "dashboard",
+      role: "guest",
+      user: null,
+      orders: [],
+      products: [],
+      sellers: [],
+      customers: [],
+      chats: [],
+      shopConfig: {},
+      orderSearch: "",
+      orderFilter: "ALL",
+      productSearch: "",
+      productFilter: "ALL",
+      customerSearch: "",
+      chatSearch: ""
+    };
+    let unsubs = [];
+
+    const $ = (id) => document.getElementById(id);
+    const fmtRs = (v) => "₹" + Math.round(Number(v || 0)).toLocaleString("en-IN");
+    const fmtDate = (ms) => ms ? new Date(Number(ms)).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "—";
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    function toast(msg, isErr = false) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.style.background = isErr ? "#991b1b" : "#0f172a";
+      el.classList.remove("hidden");
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => el.classList.add("hidden"), 3200);
+    }
+
+    function clearListeners() {
+      unsubs.forEach((u) => { try { u(); } catch (_) {} });
+      unsubs = [];
+    }
+
+    function showAuthError(msg, showActions = false) {
+      const el = $("authMsg");
+      el.textContent = msg;
+      el.classList.remove("hidden");
+      $("signedOutRow").classList.toggle("hidden", !showActions);
+    }
+
+    async function verifyRoleFromServer(user) {
+      const cleanUid = String(user?.uid || "").trim();
+      if (!cleanUid) return { ok: false, role: "guest", err: "No active signed-in user." };
+      try {
+        await user.getIdToken(true);
+        const snap = await getDocFromServer(doc(db, "users", cleanUid));
+        if (!snap.exists()) {
+          return { ok: false, role: "customer", err: `Code: not-found | Path: users/${cleanUid} | DB: (default) | Project: ${firebaseConfig.projectId}` };
+        }
+        const rawRole = String(snap.data()?.role || "").trim().toLowerCase();
+        if (rawRole === "owner" || rawRole === "admin") {
+          return { ok: true, role: rawRole, err: "" };
+        }
+        return { ok: false, role: rawRole || "customer", err: `Code: role-mismatch | Path: users/${cleanUid} | role='${rawRole || "(missing)"}' (expected 'owner' or 'admin')` };
+      } catch (e) {
+        return { ok: false, role: "customer", err: `Code: ${e?.code || "read-error"} | Path: users/${cleanUid} | ${e?.message || e}` };
+      }
+    }
+
+    function subscribeAll() {
+      clearListeners();
+      const mapCol = (colName, key) => {
+        const u = onSnapshot(collection(db, colName), (snap) => {
+          state[key] = snap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
+          updateBadges();
+          renderTab();
+        }, (err) => toast(`Read error (${colName}): ${err.code || err.message}`, true));
+        unsubs.push(u);
+      };
+      mapCol("orders", "orders");
+      mapCol("products", "products");
+      mapCol("sellers", "sellers");
+      mapCol("customers", "customers");
+      mapCol("support_chats", "chats");
+      unsubs.push(onSnapshot(doc(db, "store_settings", "shop_config"), (snap) => {
+        if (snap.exists()) {
+          state.shopConfig = snap.data() || {};
+          $("brandName").textContent = state.shopConfig.shopName || "A1 Ajab Bazaar";
+          if (state.tab === "settings") renderTab();
+        }
+      }));
+    }
+
+    function updateBadges() {
+      const pendingOrders = state.orders.filter((o) => String(o.status || "").toUpperCase() === "PENDING").length;
+      const pendingProds = state.products.filter((p) => String(p.approvalStatus || p.status || "").toUpperCase().includes("PENDING")).length;
+      const pendingSellers = state.sellers.filter((s) => String(s.status || "").toUpperCase() === "PENDING").length;
+      const setB = (id, n) => { const el = $(id); el.textContent = String(n); el.classList.toggle("hidden", n <= 0); };
+      setB("badgeOrders", pendingOrders);
+      setB("badgeProducts", pendingProds);
+      setB("badgeSellers", pendingSellers);
+    }
+
+    function statusPill(status) {
+      const s = String(status || "").toUpperCase();
+      if (["DELIVERED", "PAID", "APPROVED", "ACTIVE"].includes(s)) return `<span class="pill pill-green">${esc(s)}</span>`;
+      if (["PENDING", "PENDING_REVIEW", "PROCESSING", "CONFIRMED"].includes(s)) return `<span class="pill pill-amber">${esc(s)}</span>`;
+      if (["CANCELLED", "REJECTED", "FAILED", "SUSPENDED"].includes(s)) return `<span class="pill pill-red">${esc(s)}</span>`;
+      return `<span class="pill pill-blue">${esc(s || "—")}</span>`;
+    }
+
+    function renderDashboard() {
+      const activeOrders = state.orders.filter((o) => String(o.status || "").toUpperCase() !== "CANCELLED");
+      const paidRev = activeOrders.filter((o) => String(o.paymentStatus || "").toUpperCase() === "PAID").reduce((a, o) => a + Number(o.totalAmount || o.orderAmount || 0), 0);
+      const pendingUtr = activeOrders.filter((o) => String(o.paymentStatus || "").toUpperCase() === "PENDING" && String(o.paymentMethod || "").toUpperCase() !== "COD").length;
+      const pendingProds = state.products.filter((p) => String(p.approvalStatus || p.status || "").toUpperCase().includes("PENDING")).length;
+      const liveProds = state.products.filter((p) => p.isEnabled !== false && String(p.approvalStatus || "APPROVED").toUpperCase() === "APPROVED").length;
+      const recent = [...state.orders].sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0)).slice(0, 8);
+
+      return `
+        <div class="kpi-grid">
+          <div class="kpi"><div class="lbl">Verified Paid Revenue</div><div class="val">${fmtRs(paidRev)}</div><div class="sub">${activeOrders.length} active orders</div></div>
+          <div class="kpi"><div class="lbl">Pending UTR Checks</div><div class="val">${pendingUtr}</div><div class="sub">Online payments awaiting review</div></div>
+          <div class="kpi"><div class="lbl">Live / Pending Products</div><div class="val">${liveProds} <span class="muted">/ ${pendingProds} pending</span></div><div class="sub">${state.products.length} total catalog items</div></div>
+          <div class="kpi"><div class="lbl">Sellers & Customers</div><div class="val">${state.sellers.length} / ${state.customers.length}</div><div class="sub">${state.chats.length} support chat threads</div></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>Recent Orders</h3><button class="btn btn-outline btn-sm" data-goto="orders">View All Orders</button></div>
+          <div class="table-wrap">${recent.length ? `
+            <table>
+              <thead><tr><th>Order ID</th><th>Customer</th><th>Amount</th><th>Payment</th><th>Status</th><th>Date</th></tr></thead>
+              <tbody>${recent.map((o) => `
+                <tr>
+                  <td><strong>${esc(o.id)}</strong></td>
+                  <td>${esc(o.customerName || "—")}<div class="muted">${esc(o.customerPhone || "")}</div></td>
+                  <td><strong>${fmtRs(o.totalAmount || o.orderAmount)}</strong></td>
+                  <td>${esc(o.paymentMethod || "—")} ${statusPill(o.paymentStatus)}</td>
+                  <td>${statusPill(o.status)}</td>
+                  <td class="muted">${fmtDate(o.createdAt)}</td>
+                </tr>`).join("")}
+              </tbody>
+            </table>` : `<div class="empty">No orders synced yet.</div>`}
+          </div>
+        </div>`;
+    }
+
+    function renderOrders() {
+      const q = state.orderSearch.trim().toLowerCase();
+      const rows = [...state.orders]
+        .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))
+        .filter((o) => state.orderFilter === "ALL" || String(o.status || "").toUpperCase() === state.orderFilter)
+        .filter((o) => !q || [o.id, o.customerName, o.customerPhone, o.city, o.utrNumber, o.awbNumber].join(" ").toLowerCase().includes(q));
+      const statuses = ["PENDING", "CONFIRMED", "PROCESSING", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED", "RTO_RECEIVED"];
+
+      return `
+        <div class="card">
+          <div class="card-head">
+            <h3>Orders (${rows.length})</h3>
+            <div class="toolbar">
+              <input id="orderSearchInp" type="search" placeholder="Search ID, phone, UTR, AWB..." value="${esc(state.orderSearch)}" />
+              <select id="orderFilterSel">
+                <option value="ALL">All Statuses</option>
+                ${statuses.map((s) => `<option value="${s}" ${state.orderFilter === s ? "selected" : ""}>${s}</option>`).join("")}
+              </select>
+            </div>
+          </div>
+          <div class="table-wrap">${rows.length ? `
+            <table>
+              <thead><tr><th>Order / Date</th><th>Customer</th><th>Total & Payment</th><th>Fulfillment</th><th>Actions</th></tr></thead>
+              <tbody>${rows.map((o) => `
+                <tr data-order-id="${esc(o.id)}">
+                  <td><strong>${esc(o.id)}</strong><div class="muted">${fmtDate(o.createdAt)}</div></td>
+                  <td>${esc(o.customerName || "—")}<div class="muted">${esc(o.customerPhone || "")} • ${esc(o.city || "")}</div></td>
+                  <td>
+                    <strong>${fmtRs(o.totalAmount || o.orderAmount)}</strong> • ${esc(o.paymentMethod || "")}
+                    <div>${statusPill(o.paymentStatus)} ${o.utrNumber ? `<span class="muted">UTR: ${esc(o.utrNumber)}</span>` : ""}</div>
+                  </td>
+                  <td>
+                    <select class="ord-status" style="margin-bottom:6px;">${statuses.map((s) => `<option value="${s}" ${String(o.status || "").toUpperCase() === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+                    <div style="display:flex; gap:6px;">
+                      <input class="ord-courier" placeholder="Courier" value="${esc(o.courierPartner || "")}" style="width:110px;" />
+                      <input class="ord-awb" placeholder="AWB #" value="${esc(o.awbNumber || "")}" style="width:115px;" />
+                    </div>
+                  </td>
+                  <td style="white-space:nowrap;">
+                    <button class="btn btn-primary btn-sm act-save-order" style="width:auto;">Save</button>
+                    ${String(o.paymentStatus || "").toUpperCase() !== "PAID" ? `<button class="btn btn-success btn-sm act-mark-paid">Verify Paid</button>` : ""}
+                  </td>
+                </tr>`).join("")}
+              </tbody>
+            </table>` : `<div class="empty">No matching orders found.</div>`}
+          </div>
+        </div>`;
+    }
+
+    function renderProducts() {
+      const q = state.productSearch.trim().toLowerCase();
+      const rows = [...state.products]
+        .sort((a, b) => Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0))
+        .filter((p) => {
+          const ap = String(p.approvalStatus || p.status || "APPROVED").toUpperCase();
+          if (state.productFilter === "PENDING") return ap.includes("PENDING");
+          if (state.productFilter === "LIVE") return p.isEnabled !== false && ap === "APPROVED";
+          if (state.productFilter === "OUT") return Number(p.stock || 0) <= 0;
+          return true;
+        })
+        .filter((p) => !q || [p.id, p.name, p.sellerName, p.categoryId].join(" ").toLowerCase().includes(q));
+
+      return `
+        <div class="card">
+          <div class="card-head">
+            <h3>Catalog & Review (${rows.length})</h3>
+            <div class="toolbar">
+              <input id="prodSearchInp" type="search" placeholder="Search product, ID, seller..." value="${esc(state.productSearch)}" />
+              <select id="prodFilterSel">
+                <option value="ALL" ${state.productFilter === "ALL" ? "selected" : ""}>All Products</option>
+                <option value="PENDING" ${state.productFilter === "PENDING" ? "selected" : ""}>Pending Review</option>
+                <option value="LIVE" ${state.productFilter === "LIVE" ? "selected" : ""}>Live Only</option>
+                <option value="OUT" ${state.productFilter === "OUT" ? "selected" : ""}>Out of Stock</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-wrap">${rows.length ? `
+            <table>
+              <thead><tr><th>Product</th><th>Seller</th><th>Price (₹)</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody>${rows.map((p) => {
+                const isPending = String(p.approvalStatus || p.status || "").toUpperCase().includes("PENDING");
+                return `<tr data-prod-id="${esc(p.id)}">
+                  <td><strong>${esc(p.name || p.id)}</strong><div class="muted">${esc(p.id)} • ${esc(p.categoryId || "")}</div></td>
+                  <td>${esc(p.sellerName || p.sellerId || "Owner")}</td>
+                  <td><input class="prod-price" type="number" value="${Number(p.price || 0)}" style="width:86px;" /></td>
+                  <td><input class="prod-stock" type="number" value="${Number(p.stock || 0)}" style="width:70px;" /></td>
+                  <td>${statusPill(p.approvalStatus || p.status || "APPROVED")} <div class="muted">${p.isEnabled === false ? "Hidden" : "Visible"}</div></td>
+                  <td style="white-space:nowrap;">
+                    <button class="btn btn-outline btn-sm act-save-prod">Save</button>
+                    <button class="btn btn-outline btn-sm act-toggle-prod" data-enabled="${p.isEnabled === false ? "0" : "1"}">${p.isEnabled === false ? "Enable" : "Hide"}</button>
+                    ${isPending ? `<button class="btn btn-success btn-sm act-approve-prod">Approve</button> <button class="btn btn-danger btn-sm act-reject-prod">Reject</button>` : ""}
+                  </td>
+                </tr>`;
+              }).join("")}
+              </tbody>
+            </table>` : `<div class="empty">No matching products found.</div>`}
+          </div>
+        </div>`;
+    }
+
+    function renderSellers() {
+      return `
+        <div class="card">
+          <div class="card-head"><h3>Sellers (${state.sellers.length})</h3></div>
+          <div class="table-wrap">${state.sellers.length ? `
+            <table>
+              <thead><tr><th>Shop</th><th>Owner / Contact</th><th>Status</th><th>Commission</th><th>Video Access</th><th>Actions</th></tr></thead>
+              <tbody>${state.sellers.map((s) => `
+                <tr data-seller-id="${esc(s.id)}">
+                  <td><strong>${esc(s.shopName || s.id)}</strong><div class="muted">@${esc(s.username || "")}</div></td>
+                  <td>${esc(s.ownerName || "—")}<div class="muted">${esc(s.phone || "")} ${esc(s.email || "")}</div></td>
+                  <td>${statusPill(s.status || "PENDING")}</td>
+                  <td>${Number(s.commissionPercent || 0)}%</td>
+                  <td>${s.canAddProductVideos ? "Enabled" : "Off"}</td>
+                  <td style="white-space:nowrap;">
+                    <button class="btn btn-success btn-sm act-seller-status" data-status="APPROVED">Approve</button>
+                    <button class="btn btn-danger btn-sm act-seller-status" data-status="SUSPENDED">Suspend</button>
+                    <button class="btn btn-outline btn-sm act-seller-video" data-val="${s.canAddProductVideos ? "0" : "1"}">${s.canAddProductVideos ? "Disable Video" : "Allow Video"}</button>
+                  </td>
+                </tr>`).join("")}
+              </tbody>
+            </table>` : `<div class="empty">No sellers registered yet.</div>`}
+          </div>
+        </div>`;
+    }
+
+    function renderCustomers() {
+      const q = state.customerSearch.trim().toLowerCase();
+      const rows = state.customers.filter((c) => !q || [c.name, c.phone, c.email, c.city].join(" ").toLowerCase().includes(q));
+      return `
+        <div class="card">
+          <div class="card-head">
+            <h3>Customers (${rows.length})</h3>
+            <div class="toolbar"><input id="custSearchInp" type="search" placeholder="Search name, phone, city..." value="${esc(state.customerSearch)}" /></div>
+          </div>
+          <div class="table-wrap">${rows.length ? `
+            <table>
+              <thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>City / PIN</th><th>Joined</th></tr></thead>
+              <tbody>${rows.map((c) => `
+                <tr>
+                  <td><strong>${esc(c.name || "Customer")}</strong></td>
+                  <td>${esc(c.phone || c.id)}</td>
+                  <td>${esc(c.email || "—")}</td>
+                  <td>${esc(c.city || "—")} ${esc(c.pincode || "")}</td>
+                  <td class="muted">${fmtDate(c.createdAt)}</td>
+                </tr>`).join("")}
+              </tbody>
+            </table>` : `<div class="empty">No customer profiles found.</div>`}
+          </div>
+        </div>`;
+    }
+
+    function renderChats() {
+      const q = state.chatSearch.trim().toLowerCase();
+      const rows = [...state.chats]
+        .sort((a, b) => Number(b.lastMessageAt || b.updatedAt || 0) - Number(a.lastMessageAt || a.updatedAt || 0))
+        .filter((c) => !q || [c.participantName, c.participantPhone, c.lastMessage, c.participantRole].join(" ").toLowerCase().includes(q));
+      return `
+        <div class="card">
+          <div class="card-head">
+            <h3>Support Chats (${rows.length})</h3>
+            <div class="toolbar"><input id="chatSearchInp" type="search" placeholder="Search user, phone, message..." value="${esc(state.chatSearch)}" /></div>
+          </div>
+          <div class="table-wrap">${rows.length ? `
+            <table>
+              <thead><tr><th>Participant</th><th>Role</th><th>Last Message</th><th>Updated</th></tr></thead>
+              <tbody>${rows.map((c) => `
+                <tr>
+                  <td><strong>${esc(c.participantName || "Visitor")}</strong><div class="muted">${esc(c.participantPhone || c.id)}</div></td>
+                  <td>${statusPill(c.participantRole || "CUSTOMER")}</td>
+                  <td>${esc(c.lastMessage || "—")}</td>
+                  <td class="muted">${fmtDate(c.lastMessageAt || c.updatedAt)}</td>
+                </tr>`).join("")}
+              </tbody>
+            </table>` : `<div class="empty">No support chat threads yet.</div>`}
+          </div>
+        </div>`;
+    }
+
+    function renderSettings() {
+      const c = state.shopConfig || {};
+      const occasion = String(c.occasionId || c.seasonalEffect?.occasionId || "none").toLowerCase();
+      const occasions = ["none", "rose_day", "valentine", "anniversary", "birthday", "diwali", "christmas", "eid", "new_year", "rakhi", "mothers_day", "holi"];
+      return `
+        <div class="card">
+          <div class="card-head"><h3>Store Settings (Synced Live to App)</h3></div>
+          <form id="settingsForm" class="form-grid">
+            <div class="field"><label>Store Name</label><input id="cfgName" value="${esc(c.shopName || "A1 Ajab Bazaar")}" /></div>
+            <div class="field"><label>Tagline</label><input id="cfgTag" value="${esc(c.tagline || "")}" /></div>
+            <div class="field"><label>Owner Name</label><input id="cfgOwner" value="${esc(c.ownerName || "")}" /></div>
+            <div class="field"><label>WhatsApp / Phone</label><input id="cfgPhone" value="${esc(c.whatsapp || c.phone || "")}" /></div>
+            <div class="field"><label>Direct UPI ID</label><input id="cfgUpi" value="${esc(c.upiId || "")}" /></div>
+            <div class="field"><label>Free Delivery Above (₹)</label><input id="cfgFree" type="number" value="${Number(c.freeDeliveryAbove || 0)}" /></div>
+            <div class="field"><label>Default Delivery Fee (₹)</label><input id="cfgFee" type="number" value="${Number(c.defaultDeliveryCharge || 0)}" /></div>
+            <div class="field"><label>Seasonal Header Occasion</label>
+              <select id="cfgOcc">${occasions.map((o) => `<option value="${o}" ${occasion === o ? "selected" : ""}>${o}</option>`).join("")}</select>
+            </div>
+            <div style="grid-column:1/-1; display:flex; justify-content:flex-end;">
+              <button class="btn btn-gold" type="submit">Save Settings Live</button>
+            </div>
+          </form>
+        </div>`;
+    }
+
+    function renderTab() {
+      const titles = {
+        dashboard: "Dashboard",
+        orders: "Orders Management",
+        products: "Products & Review",
+        sellers: "Sellers Management",
+        customers: "Customers Directory",
+        chats: "Support Chats Monitor",
+        settings: "Store Settings"
+      };
+      $("pageTitle").textContent = titles[state.tab] || "Dashboard";
+      document.querySelectorAll("#sidebarNav .nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === state.tab));
+      const area = $("contentArea");
+      if (state.tab === "dashboard") area.innerHTML = renderDashboard();
+      else if (state.tab === "orders") area.innerHTML = renderOrders();
+      else if (state.tab === "products") area.innerHTML = renderProducts();
+      else if (state.tab === "sellers") area.innerHTML = renderSellers();
+      else if (state.tab === "customers") area.innerHTML = renderCustomers();
+      else if (state.tab === "chats") area.innerHTML = renderChats();
+      else if (state.tab === "settings") area.innerHTML = renderSettings();
+      bindContentEvents();
+    }
+
+    function bindContentEvents() {
+      document.querySelectorAll("[data-goto]").forEach((el) => el.addEventListener("click", () => { state.tab = el.dataset.goto; renderTab(); }));
+      const bindSearch = (id, key) => {
+        const el = $(id);
+        if (el) el.addEventListener("input", (e) => { state[key] = e.target.value; renderTab(); const again = $(id); if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); } });
+      };
+      bindSearch("orderSearchInp", "orderSearch");
+      bindSearch("prodSearchInp", "productSearch");
+      bindSearch("custSearchInp", "customerSearch");
+      bindSearch("chatSearchInp", "chatSearch");
+
+      if ($("orderFilterSel")) $("orderFilterSel").addEventListener("change", (e) => { state.orderFilter = e.target.value; renderTab(); });
+      if ($("prodFilterSel")) $("prodFilterSel").addEventListener("change", (e) => { state.productFilter = e.target.value; renderTab(); });
+
+      document.querySelectorAll(".act-save-order").forEach((btn) => btn.addEventListener("click", async () => {
+        const tr = btn.closest("tr");
+        const id = tr.dataset.orderId;
+        const status = tr.querySelector(".ord-status").value;
+        const courierPartner = tr.querySelector(".ord-courier").value.trim();
+        const awbNumber = tr.querySelector(".ord-awb").value.trim();
+        try {
+          await updateDoc(doc(db, "orders", id), { status, courierPartner, awbNumber, _updatedAt: serverTimestamp(), ...(status === "DELIVERED" ? { deliveredAt: Date.now() } : {}) });
+          toast(`Order ${id} updated.`);
+        } catch (e) { toast(e.message || "Update failed", true); }
+      }));
+      document.querySelectorAll(".act-mark-paid").forEach((btn) => btn.addEventListener("click", async () => {
+        const id = btn.closest("tr").dataset.orderId;
+        try { await updateDoc(doc(db, "orders", id), { paymentStatus: "PAID", _updatedAt: serverTimestamp() }); toast(`Order ${id} verified as PAID.`); }
+        catch (e) { toast(e.message || "Failed", true); }
+      }));
+
+      document.querySelectorAll(".act-save-prod").forEach((btn) => btn.addEventListener("click", async () => {
+        const tr = btn.closest("tr");
+        const id = tr.dataset.prodId;
+        const price = Number(tr.querySelector(".prod-price").value || 0);
+        const stock = Number(tr.querySelector(".prod-stock").value || 0);
+        try { await updateDoc(doc(db, "products", id), { price, stock, updatedAt: Date.now(), _updatedAt: serverTimestamp() }); toast(`Product ${id} saved.`); }
+        catch (e) { toast(e.message || "Save failed", true); }
+      }));
+      document.querySelectorAll(".act-toggle-prod").forEach((btn) => btn.addEventListener("click", async () => {
+        const id = btn.closest("tr").dataset.prodId;
+        const nextEnabled = btn.dataset.enabled === "0";
+        try { await updateDoc(doc(db, "products", id), { isEnabled: nextEnabled, updatedAt: Date.now(), _updatedAt: serverTimestamp() }); toast(`Product ${nextEnabled ? "enabled" : "hidden"}.`); }
+        catch (e) { toast(e.message || "Failed", true); }
+      }));
+      document.querySelectorAll(".act-approve-prod").forEach((btn) => btn.addEventListener("click", async () => {
+        const id = btn.closest("tr").dataset.prodId;
+        try { await updateDoc(doc(db, "products", id), { approvalStatus: "APPROVED", status: "approved", isEnabled: true, reviewedAt: Date.now(), updatedAt: Date.now(), _updatedAt: serverTimestamp() }); toast(`Product ${id} approved & live.`); }
+        catch (e) { toast(e.message || "Failed", true); }
+      }));
+      document.querySelectorAll(".act-reject-prod").forEach((btn) => btn.addEventListener("click", async () => {
+        const id = btn.closest("tr").dataset.prodId;
+        try { await updateDoc(doc(db, "products", id), { approvalStatus: "REJECTED", status: "rejected", isEnabled: false, reviewedAt: Date.now(), updatedAt: Date.now(), _updatedAt: serverTimestamp() }); toast(`Product ${id} rejected.`); }
+        catch (e) { toast(e.message || "Failed", true); }
+      }));
+
+      document.querySelectorAll(".act-seller-status").forEach((btn) => btn.addEventListener("click", async () => {
+        const id = btn.closest("tr").dataset.sellerId;
+        try { await updateDoc(doc(db, "sellers", id), { status: btn.dataset.status, _updatedAt: serverTimestamp() }); toast(`Seller set to ${btn.dataset.status}.`); }
+        catch (e) { toast(e.message || "Failed", true); }
+      }));
+      document.querySelectorAll(".act-seller-video").forEach((btn) => btn.addEventListener("click", async () => {
+        const id = btn.closest("tr").dataset.sellerId;
+        const allow = btn.dataset.val === "1";
+        try { await updateDoc(doc(db, "sellers", id), { canAddProductVideos: allow, _updatedAt: serverTimestamp() }); toast(`Seller video ${allow ? "enabled" : "disabled"}.`); }
+        catch (e) { toast(e.message || "Failed", true); }
+      }));
+
+      if ($("settingsForm")) {
+        $("settingsForm").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const occ = $("cfgOcc").value;
+          const next = {
+            shopName: $("cfgName").value.trim() || "A1 Ajab Bazaar",
+            tagline: $("cfgTag").value.trim(),
+            ownerName: $("cfgOwner").value.trim(),
+            whatsapp: $("cfgPhone").value.trim(),
+            phone: $("cfgPhone").value.trim(),
+            upiId: $("cfgUpi").value.trim(),
+            freeDeliveryAbove: Number($("cfgFree").value || 0),
+            defaultDeliveryCharge: Number($("cfgFee").value || 0),
+            occasionId: occ,
+            seasonalEffect: { ...(state.shopConfig.seasonalEffect || {}), occasionId: occ, seasonId: occ, updatedAt: Date.now() },
+            updatedAt: Date.now(),
+            _updatedAt: serverTimestamp()
+          };
+          try {
+            await setDoc(doc(db, "store_settings", "shop_config"), next, { merge: true });
+            await setDoc(doc(db, "store_settings", "seasonal_theme"), next.seasonalEffect, { merge: true });
+            toast("Store settings saved & synced live.");
+          } catch (err) { toast(err.message || "Save failed", true); }
+        });
+      }
+    }
+
+    document.querySelectorAll("#sidebarNav .nav-item").forEach((btn) => {
+      btn.addEventListener("click", () => { state.tab = btn.dataset.tab; renderTab(); });
+    });
+
+    $("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("loginBtn").disabled = true;
+      $("authMsg").classList.add("hidden");
+      try {
+        await signInWithEmailAndPassword(auth, $("loginEmail").value.trim(), $("loginPass").value);
+      } catch (err) {
+        showAuthError(err?.message || "Sign-in failed.", false);
+      } finally {
+        $("loginBtn").disabled = false;
+      }
+    });
+
+    $("refreshRoleBtn").addEventListener("click", async () => {
+      if (!auth.currentUser) return;
+      const res = await verifyRoleFromServer(auth.currentUser);
+      if (res.ok) enterConsole(auth.currentUser, res.role);
+      else showAuthError(res.err, true);
+    });
+    $("refreshDataBtn").addEventListener("click", async () => {
+      if (!auth.currentUser) return;
+      const res = await verifyRoleFromServer(auth.currentUser);
+      if (res.ok) toast("Access token refreshed.");
+      else { toast(res.err, true); await signOut(auth); }
+    });
+    $("forceSignOutBtn").addEventListener("click", () => signOut(auth));
+    $("signOutBtn").addEventListener("click", () => signOut(auth));
+
+    function enterConsole(user, role) {
+      state.user = user;
+      state.role = role;
+      $("roleBadge").textContent = role === "owner" ? "Owner Desktop Console" : "Admin Desktop Console";
+      $("adminAccountLabel").textContent = `${user.email || user.uid} (${role})`;
+      $("authScreen").classList.add("hidden");
+      $("appShell").classList.remove("hidden");
+      subscribeAll();
+      renderTab();
+    }
+
+    onAuthStateChanged(auth, async (user) => {
+      clearListeners();
+      if (!user) {
+        state.user = null;
+        state.role = "guest";
+        $("appShell").classList.add("hidden");
+        $("authScreen").classList.remove("hidden");
+        $("signedOutRow").classList.add("hidden");
+        return;
+      }
+      const res = await verifyRoleFromServer(user);
+      if (res.ok) {
+        enterConsole(user, res.role);
+      } else {
+        $("appShell").classList.add("hidden");
+        $("authScreen").classList.remove("hidden");
+        showAuthError(res.err, true);
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">A1 Ajab Bazaar</string>
+    <string name="firebase_web_client_id" translatable="false">36974256271-ist8opbnbt7jvpo9o9gpaquuvobvfgv7.apps.googleusercontent.com</string>
 </resources>

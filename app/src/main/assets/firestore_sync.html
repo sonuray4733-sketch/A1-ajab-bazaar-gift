@@ -1,0 +1,1047 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>A1 Ajab Bazaar Cloud Firestore Sync</title>
+</head>
+<body>
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
+  import {
+    getAuth,
+    onAuthStateChanged,
+    signInWithEmailAndPassword,
+    createUserWithEmailAndPassword,
+    updateProfile,
+    signOut,
+    GoogleAuthProvider,
+    signInWithCredential
+  } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+  import {
+    getFirestore,
+    collection,
+    doc,
+    getDoc,
+    getDocFromServer,
+    setDoc,
+    addDoc,
+    updateDoc,
+    deleteDoc,
+    onSnapshot,
+    query,
+    where,
+    writeBatch,
+    serverTimestamp
+  } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+  import {
+    getStorage,
+    ref as storageRef,
+    uploadBytes,
+    getDownloadURL,
+    deleteObject
+  } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-storage.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyDFRTT4WsZY2OK2adFPyVaV2mwtEKFvCLY",
+    authDomain: "a1-ajab-bazaar-gift-fbfd1.firebaseapp.com",
+    projectId: "a1-ajab-bazaar-gift-fbfd1",
+    storageBucket: "a1-ajab-bazaar-gift-fbfd1.firebasestorage.app",
+    messagingSenderId: "36974256271",
+    appId: "1:36974256271:web:260ee881021f484f20d0fa",
+    measurementId: "G-SCH9915ZBG"
+  };
+
+  const bridge = () => window.AndroidFirestore;
+
+  function decodeB64Utf8(b64) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+
+  function sanitizeDocData(rawObj) {
+    const clean = {};
+    for (const [k, v] of Object.entries(rawObj || {})) {
+      if (v !== undefined) {
+        clean[k] = v;
+      }
+    }
+    return clean;
+  }
+
+  function normalizeRole(rawRole) {
+    const r = String(rawRole || "").trim().toLowerCase();
+    if (r === "owner") return "owner";
+    if (r === "admin") return "admin";
+    if (r === "customer") return "customer";
+    return "customer";
+  }
+
+  function isPermissionError(err) {
+    const code = String(err?.code || "").toLowerCase();
+    const msg = String(err?.message || "").toLowerCase();
+    return code.includes("permission-denied") || msg.includes("missing or insufficient permissions");
+  }
+
+  function friendlyAuthError(err) {
+    const code = String(err?.code || "").toLowerCase();
+    if (code.includes("invalid-credential") || code.includes("wrong-password")) {
+      return "Incorrect email or password. Please try again.";
+    }
+    if (code.includes("user-not-found")) {
+      return "No account found with this email.";
+    }
+    if (code.includes("email-already-in-use")) {
+      return "An account with this email already exists. Please sign in instead.";
+    }
+    if (code.includes("weak-password")) {
+      return "Password must be at least 6 characters.";
+    }
+    if (code.includes("invalid-email")) {
+      return "Please enter a valid email address.";
+    }
+    if (code.includes("too-many-requests")) {
+      return "Too many attempts. Please wait a moment and try again.";
+    }
+    if (code.includes("network-request-failed")) {
+      return "Network error. Please check your internet connection.";
+    }
+    return err?.message || "Authentication failed. Please try again.";
+  }
+
+  let db = null;
+  let auth = null;
+  let storage = null;
+  let currentRole = "guest";
+  let currentUid = "";
+  let activeUnsubs = [];
+  let userDocUnsub = null;
+  let metaLoaded = false;
+  let metaExists = false;
+  let productsLoaded = false;
+  let productsCount = 0;
+  let seedRequested = false;
+  let resolveAuthReady = null;
+  let isAuthReady = false;
+  const authReadyPromise = new Promise((resolve) => {
+    resolveAuthReady = resolve;
+  });
+
+  function markAuthReady() {
+    if (!isAuthReady) {
+      isAuthReady = true;
+      if (resolveAuthReady) resolveAuthReady();
+    }
+  }
+
+  async function waitForAuthReady(timeoutMs = 8000) {
+    if (isAuthReady) return;
+    await Promise.race([
+      authReadyPromise,
+      new Promise((resolve) => setTimeout(resolve, timeoutMs))
+    ]);
+  }
+
+  function isPrivilegedRole(role) {
+    return role === "owner" || role === "admin";
+  }
+
+  async function ensureFreshIdToken(forceRefresh = true) {
+    const user = auth?.currentUser;
+    if (!user) return { ok: false, token: "", error: "unauthenticated" };
+    try {
+      const tokenPromise = user.getIdToken(Boolean(forceRefresh));
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("id-token-timeout")), 8000)
+      );
+      const token = await Promise.race([tokenPromise, timeoutPromise]);
+      return { ok: true, token: String(token || ""), error: "" };
+    } catch (err) {
+      return {
+        ok: false,
+        token: "",
+        error: String(err?.code || err?.message || "token-refresh-failed")
+      };
+    }
+  }
+
+  function buildPermissionDeniedDetail(actionLabel, col, docId) {
+    const user = auth?.currentUser;
+    const targetPath = docId ? `${col}/${docId}` : col;
+    if (!user) {
+      return `Permission denied ${actionLabel} ${targetPath} on (default) DB. Not signed in to Firebase Auth (Role: ${currentRole}). Please sign in as Owner/Admin.`;
+    }
+    const emailLabel = user.email || "(no-email)";
+    return `Permission denied ${actionLabel} ${targetPath} on (default) DB. Signed-in: ${emailLabel} | UID: ${user.uid} | Role: ${currentRole}. Check Firestore users/${user.uid} has role: 'owner' or 'admin' and published rules allow ${actionLabel} on /${col}.`;
+  }
+
+  function maybeNotifyInitialSeed() {
+    if (!isPrivilegedRole(currentRole)) return;
+    if (!seedRequested && metaLoaded && productsLoaded && !metaExists && productsCount === 0) {
+      seedRequested = true;
+      bridge()?.onNeedsInitialSeed();
+    }
+  }
+
+  function clearCollectionListeners() {
+    for (const unsub of activeUnsubs) {
+      try {
+        unsub();
+      } catch (_) {}
+    }
+    activeUnsubs = [];
+    metaLoaded = false;
+    metaExists = false;
+    productsLoaded = false;
+    productsCount = 0;
+    seedRequested = false;
+  }
+
+  function subscribeQueryOrCollection(ref, colName, options = {}) {
+    const {
+      isCustomerScopedOrders = false,
+      silentOnPermissionDenied = false,
+      checkSeedProducts = false
+    } = options;
+    const unsub = onSnapshot(
+      ref,
+      (snapshot) => {
+        const items = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() || {};
+          if (!data.id && colName !== "customers") {
+            data.id = docSnap.id;
+          }
+          if (!data.phone && colName === "customers") {
+            data.phone = docSnap.id;
+          }
+          items.push(data);
+        });
+        if (checkSeedProducts && colName === "products") {
+          productsLoaded = true;
+          productsCount = items.length;
+          maybeNotifyInitialSeed();
+        }
+        bridge()?.onSyncStatus(true, "");
+        const hasPending = Boolean(snapshot.metadata && snapshot.metadata.hasPendingWrites);
+        if (isCustomerScopedOrders) {
+          bridge()?.onScopedOrdersUpdate(JSON.stringify(items), hasPending);
+        } else {
+          bridge()?.onCollectionUpdate(colName, JSON.stringify(items), hasPending);
+        }
+      },
+      (err) => {
+        if (isPermissionError(err)) {
+          if (!silentOnPermissionDenied) {
+            bridge()?.onPermissionDenied(colName, "", "Permission denied reading " + colName + ".");
+          }
+          return;
+        }
+        bridge()?.onSyncStatus(false, (err?.code || "firestore_error") + ": " + (err?.message || "Listen failed"));
+      }
+    );
+    activeUnsubs.push(unsub);
+  }
+
+  function attachListenersForAuthState(user, role) {
+    clearCollectionListeners();
+    if (!db) return;
+
+    // 1. Public storefront collections — readable by guests, customers, admins, and owners
+    const publicCollections = [
+      "products",
+      "categories",
+      "banners",
+      "welcome_slides",
+      "reviews",
+      "couriers",
+      "promotion_campaigns"
+    ];
+    publicCollections.forEach((colName) => {
+      subscribeQueryOrCollection(collection(db, colName), colName, {
+        silentOnPermissionDenied: true,
+        checkSeedProducts: colName === "products"
+      });
+    });
+
+    // 2. Public store settings docs
+    const settingsDocs = ["shop_config", "theme_config", "ad_settings", "splash_promo", "seasonal_theme", "app_update", "bootstrap_meta"];
+    settingsDocs.forEach((docId) => {
+      const docRef = doc(db, "store_settings", docId);
+      const unsub = onSnapshot(
+        docRef,
+        (docSnap) => {
+          if (docId === "bootstrap_meta") {
+            metaLoaded = true;
+            metaExists = docSnap.exists();
+            maybeNotifyInitialSeed();
+            return;
+          }
+          if (docSnap.exists()) {
+            const hasPending = Boolean(docSnap.metadata && docSnap.metadata.hasPendingWrites);
+            bridge()?.onSyncStatus(true, "");
+            bridge()?.onSettingsUpdate(docId, JSON.stringify(docSnap.data()), hasPending);
+          }
+        },
+        (err) => {
+          if (isPermissionError(err)) return;
+          if (docId !== "app_update" && docId !== "bootstrap_meta" && docId !== "seasonal_theme") {
+            bridge()?.onSyncStatus(false, (err?.code || "settings_error") + ": " + (err?.message || "Settings listen failed"));
+          }
+        }
+      );
+      activeUnsubs.push(unsub);
+    });
+
+    try {
+      const verUnsub = onSnapshot(
+        doc(db, "app_config", "version"),
+        (docSnap) => {
+          if (docSnap.exists()) {
+            const hasPending = Boolean(docSnap.metadata && docSnap.metadata.hasPendingWrites);
+            bridge()?.onSettingsUpdate("app_update", JSON.stringify(docSnap.data()), hasPending);
+          }
+        },
+        () => {}
+      );
+      activeUnsubs.push(verUnsub);
+    } catch (_) {}
+
+    try {
+      const appSeasonUnsub = onSnapshot(
+        doc(db, "app_config", "seasonal_theme"),
+        (docSnap) => {
+          try {
+            if (docSnap.exists()) {
+              const hasPending = Boolean(docSnap.metadata && docSnap.metadata.hasPendingWrites);
+              bridge()?.onSettingsUpdate("seasonal_theme", JSON.stringify(docSnap.data() || {}), hasPending);
+            }
+          } catch (_) {}
+        },
+        () => {}
+      );
+      activeUnsubs.push(appSeasonUnsub);
+    } catch (_) {}
+
+    // 2.5 Payout rules, global App Theme, & read-only payout ledgers
+    try {
+      const appThemeUnsub = onSnapshot(
+        doc(db, "settings", "app_theme"),
+        (docSnap) => {
+          if (docSnap.exists()) {
+            const hasPending = Boolean(docSnap.metadata && docSnap.metadata.hasPendingWrites);
+            bridge()?.onSyncStatus(true, "");
+            bridge()?.onSettingsUpdate("app_theme", JSON.stringify(docSnap.data()), hasPending);
+          }
+        },
+        () => {}
+      );
+      activeUnsubs.push(appThemeUnsub);
+    } catch (_) {}
+
+    try {
+      const payoutRulesUnsub = onSnapshot(
+        doc(db, "settings", "payout_rules"),
+        (docSnap) => {
+          if (docSnap.exists()) {
+            const hasPending = Boolean(docSnap.metadata && docSnap.metadata.hasPendingWrites);
+            bridge()?.onSyncStatus(true, "");
+            bridge()?.onSettingsUpdate("payout_rules", JSON.stringify(docSnap.data()), hasPending);
+          }
+        },
+        () => {}
+      );
+      activeUnsubs.push(payoutRulesUnsub);
+    } catch (_) {}
+
+    ["payout_history", "seller_payouts"].forEach((colName) => {
+      subscribeQueryOrCollection(collection(db, colName), colName, {
+        silentOnPermissionDenied: true
+      });
+    });
+
+    // 3. Role-scoped collections
+    if (isPrivilegedRole(role)) {
+      const privilegedCollections = [
+        "orders",
+        "sellers",
+        "promotion_payments",
+        "notifications",
+        "admin_staff",
+        "customers",
+        "support_chats"
+      ];
+      privilegedCollections.forEach((colName) => {
+        subscribeQueryOrCollection(collection(db, colName), colName, {
+          silentOnPermissionDenied: true
+        });
+      });
+    } else if (user && user.uid) {
+      // Signed-in customer: read only orders matching their uid
+      const myOrdersQuery = query(collection(db, "orders"), where("userId", "==", user.uid));
+      subscribeQueryOrCollection(myOrdersQuery, "orders", {
+        isCustomerScopedOrders: true,
+        silentOnPermissionDenied: true
+      });
+      // Notifications are optional/best-effort for signed-in customers
+      subscribeQueryOrCollection(collection(db, "notifications"), "notifications", {
+        silentOnPermissionDenied: true
+      });
+    }
+  }
+
+  function formatRoleDiagnostic(code, uid, detail) {
+    const cleanCode = String(code || "read-error").trim();
+    const cleanUid = String(uid || "").trim();
+    const pathLabel = cleanUid ? `users/${cleanUid}` : "users/(empty)";
+    const cleanDetail = String(detail || "").trim();
+    const tail = cleanDetail ? ` | ${cleanDetail}` : "";
+    return `Code: ${cleanCode} | Path: ${pathLabel} | DB: (default) | Project: ${firebaseConfig.projectId}${tail}`;
+  }
+
+  async function resolveUserRoleFromFirestore(user, forceTokenRefresh = true, serverOnly = true) {
+    const cleanUid = String(user?.uid || "").trim();
+    if (!user || !cleanUid || !db) {
+      return {
+        role: "guest",
+        displayName: "",
+        error: formatRoleDiagnostic("unauthenticated", cleanUid, "No active signed-in user.")
+      };
+    }
+    if (forceTokenRefresh) {
+      const tokenRes = await ensureFreshIdToken(true);
+      if (!tokenRes.ok && tokenRes.error === "id-token-timeout") {
+        // Proceed to server read only if token refresh timed out; report real error if read fails.
+      } else if (!tokenRes.ok && tokenRes.error) {
+        return {
+          role: "customer",
+          displayName: String(user.displayName || ""),
+          error: formatRoleDiagnostic(tokenRes.error, cleanUid, "Failed to refresh Firebase ID token.")
+        };
+      }
+    }
+    const userRef = doc(db, "users", cleanUid);
+    try {
+      const userSnap = serverOnly
+        ? await getDocFromServer(userRef)
+        : await getDoc(userRef);
+      if (userSnap && userSnap.exists()) {
+        const data = userSnap.data() || {};
+        const rawRoleVal = data.role;
+        const normalizedRole = String(rawRoleVal ?? "").trim().toLowerCase();
+        const isPriv = normalizedRole === "owner" || normalizedRole === "admin";
+        const displayName = String(data.name || data.displayName || user.displayName || "");
+        if (!isPriv) {
+          return {
+            role: "customer",
+            displayName,
+            error: formatRoleDiagnostic(
+              "role-mismatch",
+              cleanUid,
+              `Field 'role' is '${String(rawRoleVal ?? "(missing)")}' (expected 'owner' or 'admin').`
+            )
+          };
+        }
+        return {
+          role: normalizedRole,
+          displayName,
+          error: ""
+        };
+      }
+      return {
+        role: "customer",
+        displayName: String(user.displayName || ""),
+        error: formatRoleDiagnostic(
+          "not-found",
+          cleanUid,
+          "Server confirmed this document does not exist."
+        )
+      };
+    } catch (err) {
+      const rawCode = String(err?.code || "read-error").trim();
+      const rawMsg = String(err?.message || "Failed to read role document from server.").trim();
+      return {
+        role: "customer",
+        displayName: String(user.displayName || ""),
+        error: formatRoleDiagnostic(rawCode, cleanUid, rawMsg)
+      };
+    }
+  }
+
+  function startWatchingUserRoleDoc(user) {
+    if (userDocUnsub) {
+      try { userDocUnsub(); } catch (_) {}
+      userDocUnsub = null;
+    }
+    const cleanUid = String(user?.uid || "").trim();
+    if (!user || !cleanUid || !db) return;
+    try {
+      userDocUnsub = onSnapshot(
+        doc(db, "users", cleanUid),
+        (snap) => {
+          if (!auth?.currentUser || String(auth.currentUser.uid || "").trim() !== cleanUid) return;
+          if (!snap.exists()) {
+            const roleChanged = currentRole !== "customer" || currentUid !== cleanUid;
+            currentRole = "customer";
+            currentUid = cleanUid;
+            bridge()?.onAuthRoleChanged(
+              cleanUid,
+              user.email || "",
+              "customer",
+              user.displayName || "",
+              true,
+              formatRoleDiagnostic("not-found", cleanUid, "Document does not exist in Firestore.")
+            );
+            if (roleChanged) {
+              attachListenersForAuthState(user, "customer");
+            }
+            return;
+          }
+          const data = snap.data() || {};
+          const rawRoleVal = data.role;
+          const normalizedRole = String(rawRoleVal ?? "").trim().toLowerCase();
+          const isPriv = normalizedRole === "owner" || normalizedRole === "admin";
+          const nextRole = isPriv ? normalizedRole : "customer";
+          const nextName = String(data.name || data.displayName || user.displayName || "");
+          const roleChanged = nextRole !== currentRole || currentUid !== cleanUid;
+          currentRole = nextRole;
+          currentUid = cleanUid;
+          const errMsg = isPriv
+            ? ""
+            : formatRoleDiagnostic(
+                "role-mismatch",
+                cleanUid,
+                `Field 'role' is '${String(rawRoleVal ?? "(missing)")}' (expected 'owner' or 'admin').`
+              );
+          bridge()?.onAuthRoleChanged(cleanUid, user.email || "", nextRole, nextName, true, errMsg);
+          if (roleChanged) {
+            attachListenersForAuthState(user, nextRole);
+          }
+        },
+        (err) => {
+          if (!auth?.currentUser || String(auth.currentUser.uid || "").trim() !== cleanUid) return;
+          const rawCode = String(err?.code || "read-error").trim();
+          const rawMsg = String(err?.message || "Snapshot listener failed.").trim();
+          bridge()?.onAuthRoleChanged(
+            cleanUid,
+            user.email || "",
+            currentRole,
+            user.displayName || "",
+            true,
+            formatRoleDiagnostic(rawCode, cleanUid, rawMsg)
+          );
+        }
+      );
+    } catch (_) {}
+  }
+
+  async function ensureCustomerProfileDoc(user, extraName, extraPhone) {
+    if (!user || !user.uid || !db) return { role: "customer", displayName: extraName || "" };
+    const userRef = doc(db, "users", user.uid);
+    let snap = null;
+    try {
+      snap = await getDoc(userRef);
+    } catch (_) {
+      snap = null;
+    }
+    if (snap && snap.exists()) {
+      const data = snap.data() || {};
+      return {
+        role: normalizeRole(data.role),
+        displayName: String(data.name || data.displayName || user.displayName || extraName || "")
+      };
+    }
+    const cleanName = String(extraName || user.displayName || "").trim();
+    const cleanPhone = String(extraPhone || "").trim();
+    await setDoc(userRef, {
+      uid: user.uid,
+      email: user.email || "",
+      name: cleanName,
+      phone: cleanPhone,
+      role: "customer",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+    return { role: "customer", displayName: cleanName };
+  }
+
+  window.fsSignInWithEmail = async (reqId, b64Payload) => {
+    if (!auth || !db) {
+      bridge()?.onAuthActionResult(reqId, false, "guest", "", "", "", "Firebase Auth is still initializing.");
+      return;
+    }
+    try {
+      const payload = JSON.parse(decodeB64Utf8(b64Payload));
+      const email = String(payload.email || "").trim();
+      const password = String(payload.password || "");
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      const user = cred.user;
+      const cleanUid = String(user.uid || "").trim();
+      await ensureFreshIdToken(true);
+      const resolved = await resolveUserRoleFromFirestore(user, false, true);
+      currentUid = cleanUid;
+      currentRole = resolved.role;
+      startWatchingUserRoleDoc(user);
+      bridge()?.onAuthRoleChanged(cleanUid, user.email || "", resolved.role, resolved.displayName, true, resolved.error || "");
+      attachListenersForAuthState(user, resolved.role);
+      bridge()?.onAuthActionResult(reqId, true, resolved.role, cleanUid, user.email || "", resolved.displayName, resolved.error || "");
+    } catch (e) {
+      bridge()?.onAuthActionResult(reqId, false, currentRole, currentUid, "", "", friendlyAuthError(e));
+    }
+  };
+
+  window.fsSignUpCustomerWithEmail = async (reqId, b64Payload) => {
+    if (!auth || !db) {
+      bridge()?.onAuthActionResult(reqId, false, "guest", "", "", "", "Firebase Auth is still initializing.");
+      return;
+    }
+    try {
+      const payload = JSON.parse(decodeB64Utf8(b64Payload));
+      const email = String(payload.email || "").trim();
+      const password = String(payload.password || "");
+      const name = String(payload.name || "").trim();
+      const phone = String(payload.phone || "").trim();
+
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      const user = cred.user;
+      if (name) {
+        try { await updateProfile(user, { displayName: name }); } catch (_) {}
+      }
+      await ensureFreshIdToken(true);
+      const resolved = await ensureCustomerProfileDoc(user, name, phone);
+      currentUid = user.uid;
+      currentRole = resolved.role;
+      startWatchingUserRoleDoc(user);
+      bridge()?.onAuthRoleChanged(user.uid, user.email || "", resolved.role, resolved.displayName, true, "");
+      attachListenersForAuthState(user, resolved.role);
+      bridge()?.onAuthActionResult(reqId, true, resolved.role, user.uid, user.email || "", resolved.displayName, "");
+    } catch (e) {
+      bridge()?.onAuthActionResult(reqId, false, currentRole, currentUid, "", "", friendlyAuthError(e));
+    }
+  };
+
+  window.fsSignInWithGoogleIdToken = async (reqId, b64Payload) => {
+    if (!auth || !db) {
+      bridge()?.onAuthActionResult(reqId, false, "guest", "", "", "", "Firebase Auth is still initializing.");
+      return;
+    }
+    try {
+      const payload = JSON.parse(decodeB64Utf8(b64Payload));
+      const idToken = String(payload.idToken || "").trim();
+      const ensureCustomer = Boolean(payload.ensureCustomerDoc);
+      const extraName = String(payload.name || "").trim();
+      const extraPhone = String(payload.phone || "").trim();
+      if (!idToken) {
+        bridge()?.onAuthActionResult(reqId, false, currentRole, currentUid, "", "", "Missing Google ID token.");
+        return;
+      }
+      const credential = GoogleAuthProvider.credential(idToken);
+      const result = await signInWithCredential(auth, credential);
+      const user = result.user;
+      const cleanUid = String(user.uid || "").trim();
+      await ensureFreshIdToken(true);
+      const resolved = ensureCustomer
+        ? await ensureCustomerProfileDoc(user, extraName, extraPhone)
+        : await resolveUserRoleFromFirestore(user, false, true);
+      currentUid = cleanUid;
+      currentRole = resolved.role;
+      startWatchingUserRoleDoc(user);
+      bridge()?.onAuthRoleChanged(cleanUid, user.email || "", resolved.role, resolved.displayName, true, resolved.error || "");
+      attachListenersForAuthState(user, resolved.role);
+      bridge()?.onAuthActionResult(reqId, true, resolved.role, cleanUid, user.email || "", resolved.displayName, resolved.error || "");
+    } catch (e) {
+      bridge()?.onAuthActionResult(reqId, false, currentRole, currentUid, "", "", friendlyAuthError(e));
+    }
+  };
+
+  window.fsSignOut = async (reqId) => {
+    if (!auth) return;
+    try {
+      if (userDocUnsub) {
+        try { userDocUnsub(); } catch (_) {}
+        userDocUnsub = null;
+      }
+      await signOut(auth);
+      currentUid = "";
+      currentRole = "guest";
+      bridge()?.onAuthRoleChanged("", "", "guest", "", true, "");
+      attachListenersForAuthState(null, "guest");
+      if (reqId) {
+        bridge()?.onAuthActionResult(reqId, true, "guest", "", "", "", "");
+      }
+    } catch (e) {
+      if (reqId) {
+        bridge()?.onAuthActionResult(reqId, false, currentRole, currentUid, "", "", e?.message || "Sign out failed");
+      }
+    }
+  };
+
+  window.fsRefreshUserRole = async (forceTokenRefresh = true, reqId = "") => {
+    if (!auth || !db) {
+      if (reqId) {
+        bridge()?.onAuthActionResult(reqId, false, "guest", "", "", "", "Firebase Auth or Firestore is still initializing.");
+      }
+      return;
+    }
+    await waitForAuthReady(8000);
+    const user = auth.currentUser;
+    const cleanUid = String(user?.uid || "").trim();
+    if (!user || !cleanUid) {
+      currentUid = "";
+      currentRole = "guest";
+      bridge()?.onAuthRoleChanged("", "", "guest", "", true, formatRoleDiagnostic("unauthenticated", "", "Please sign in again."));
+      if (reqId) {
+        bridge()?.onAuthActionResult(reqId, false, "guest", "", "", "", formatRoleDiagnostic("unauthenticated", "", "Please sign in again."));
+      }
+      return;
+    }
+    const resolved = await resolveUserRoleFromFirestore(user, Boolean(forceTokenRefresh), true);
+    const changed = resolved.role !== currentRole || currentUid !== cleanUid;
+    currentUid = cleanUid;
+    currentRole = resolved.role;
+    startWatchingUserRoleDoc(user);
+    bridge()?.onAuthRoleChanged(cleanUid, user.email || "", resolved.role, resolved.displayName, true, resolved.error || "");
+    if (changed) {
+      attachListenersForAuthState(user, resolved.role);
+    }
+    if (reqId) {
+      bridge()?.onAuthActionResult(
+        reqId,
+        isPrivilegedRole(resolved.role),
+        resolved.role,
+        cleanUid,
+        user.email || "",
+        resolved.displayName,
+        resolved.error || ""
+      );
+    }
+  };
+
+  window.fsFetchAppUpdate = async () => {
+    if (!db) return;
+    try {
+      const primarySnap = await getDoc(doc(db, "store_settings", "app_update"));
+      if (primarySnap.exists()) {
+        bridge()?.onSettingsUpdate("app_update", JSON.stringify(primarySnap.data()), false);
+        return;
+      }
+      const fallbackSnap = await getDoc(doc(db, "app_config", "version"));
+      if (fallbackSnap.exists()) {
+        bridge()?.onSettingsUpdate("app_update", JSON.stringify(fallbackSnap.data()), false);
+      }
+    } catch (_) {}
+  };
+
+  window.fsSetDoc = async (col, docId, b64Json, silentOnPermissionDenied = false, reqId = "") => {
+    if (!db) {
+      if (reqId) bridge()?.onWriteResult(reqId, false, "Cloud database not initialized.");
+      return;
+    }
+    const buildWritePayload = () => {
+      const data = sanitizeDocData(JSON.parse(decodeB64Utf8(b64Json)));
+      if (col === "orders") {
+        // Enforce userId strictly from active Firebase Auth user (or null for guests)
+        data.userId = auth?.currentUser ? auth.currentUser.uid : null;
+      }
+      if (col === "settings" && docId === "app_theme") {
+        data.updatedBy = auth?.currentUser ? auth.currentUser.uid : (data.updatedBy || "");
+        data.updatedAt = serverTimestamp();
+      }
+      return { ...data, _updatedAt: serverTimestamp() };
+    };
+    try {
+      if (auth?.currentUser) {
+        await ensureFreshIdToken(true);
+      }
+      await setDoc(doc(db, col, docId), buildWritePayload(), { merge: true });
+      bridge()?.onSyncStatus(true, "");
+      if (reqId) bridge()?.onWriteResult(reqId, true, "");
+    } catch (e) {
+      let activeErr = e;
+      if (isPermissionError(activeErr) && auth?.currentUser) {
+        try {
+          await window.fsRefreshUserRole(true);
+          await setDoc(doc(db, col, docId), buildWritePayload(), { merge: true });
+          bridge()?.onSyncStatus(true, "");
+          if (reqId) bridge()?.onWriteResult(reqId, true, "");
+          return;
+        } catch (retryErr) {
+          activeErr = retryErr;
+        }
+      }
+      const errMsg = activeErr?.message || String(activeErr);
+      if (isPermissionError(activeErr)) {
+        const permMsg = buildPermissionDeniedDetail("saving to", col, docId);
+        if (!silentOnPermissionDenied) {
+          bridge()?.onPermissionDenied(col, docId, permMsg);
+        }
+        if (reqId) bridge()?.onWriteResult(reqId, false, permMsg);
+        return;
+      }
+      bridge()?.onSyncStatus(false, "setDoc(" + col + "/" + docId + "): " + errMsg);
+      if (reqId) bridge()?.onWriteResult(reqId, false, errMsg);
+    }
+  };
+
+  window.fsUploadMedia = async (reqId, pathName, b64Bytes, mimeType) => {
+    try {
+      if (!storage) {
+        bridge()?.onMediaUploadResult(reqId, false, "", "Cloud storage not available.");
+        return;
+      }
+      const bin = atob(b64Bytes);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+      const fileRef = storageRef(storage, pathName);
+      await uploadBytes(fileRef, bytes, { contentType: mimeType || "image/jpeg" });
+      const url = await getDownloadURL(fileRef);
+      bridge()?.onMediaUploadResult(reqId, true, String(url || ""), "");
+    } catch (e) {
+      bridge()?.onMediaUploadResult(reqId, false, "", String(e?.message || e || "Storage upload failed"));
+    }
+  };
+
+  window.fsAddDoc = async (col, b64Json, silentOnPermissionDenied = false) => {
+    if (!db) return;
+    try {
+      const data = sanitizeDocData(JSON.parse(decodeB64Utf8(b64Json)));
+      if (col === "orders") {
+        data.userId = auth?.currentUser ? auth.currentUser.uid : null;
+      }
+      await addDoc(collection(db, col), { ...data, _updatedAt: serverTimestamp() });
+      bridge()?.onSyncStatus(true, "");
+    } catch (e) {
+      if (isPermissionError(e)) {
+        if (!silentOnPermissionDenied) {
+          bridge()?.onPermissionDenied(col, "", "Permission denied creating document in " + col + ".");
+        }
+        return;
+      }
+      bridge()?.onSyncStatus(false, "addDoc(" + col + "): " + (e?.message || e));
+    }
+  };
+
+  window.fsUpdateDoc = async (col, docId, b64Json, silentOnPermissionDenied = false, reqId = "") => {
+    if (!db) {
+      if (reqId) bridge()?.onWriteResult(reqId, false, "Cloud database not initialized.");
+      return;
+    }
+    const buildUpdatePayload = () => {
+      const data = sanitizeDocData(JSON.parse(decodeB64Utf8(b64Json)));
+      return { ...data, _updatedAt: serverTimestamp() };
+    };
+    try {
+      if (auth?.currentUser) {
+        await ensureFreshIdToken(true);
+      }
+      await updateDoc(doc(db, col, docId), buildUpdatePayload());
+      bridge()?.onSyncStatus(true, "");
+      if (reqId) bridge()?.onWriteResult(reqId, true, "");
+    } catch (e) {
+      let activeErr = e;
+      if (isPermissionError(activeErr) && auth?.currentUser) {
+        try {
+          await window.fsRefreshUserRole(true);
+          await updateDoc(doc(db, col, docId), buildUpdatePayload());
+          bridge()?.onSyncStatus(true, "");
+          if (reqId) bridge()?.onWriteResult(reqId, true, "");
+          return;
+        } catch (retryErr) {
+          activeErr = retryErr;
+        }
+      }
+      const errMsg = activeErr?.message || String(activeErr);
+      if (isPermissionError(activeErr)) {
+        const permMsg = buildPermissionDeniedDetail("updating", col, docId);
+        if (!silentOnPermissionDenied) {
+          bridge()?.onPermissionDenied(col, docId, permMsg);
+        }
+        if (reqId) bridge()?.onWriteResult(reqId, false, permMsg);
+        return;
+      }
+      if (String(activeErr?.code || "").toLowerCase().includes("not-found")) {
+        try {
+          await setDoc(doc(db, col, docId), buildUpdatePayload(), { merge: true });
+          bridge()?.onSyncStatus(true, "");
+          if (reqId) bridge()?.onWriteResult(reqId, true, "");
+        } catch (e2) {
+          const errMsg2 = e2?.message || String(e2);
+          if (isPermissionError(e2)) {
+            const permMsg2 = buildPermissionDeniedDetail("saving to", col, docId);
+            if (!silentOnPermissionDenied) {
+              bridge()?.onPermissionDenied(col, docId, permMsg2);
+            }
+            if (reqId) bridge()?.onWriteResult(reqId, false, permMsg2);
+            return;
+          }
+          bridge()?.onSyncStatus(false, "updateDoc(" + col + "/" + docId + "): " + errMsg2);
+          if (reqId) bridge()?.onWriteResult(reqId, false, errMsg2);
+        }
+      } else {
+        bridge()?.onSyncStatus(false, "updateDoc(" + col + "/" + docId + "): " + errMsg);
+        if (reqId) bridge()?.onWriteResult(reqId, false, errMsg);
+      }
+    }
+  };
+
+  window.fsDeleteDoc = async (col, docId, silentOnPermissionDenied = false, reqId = "") => {
+    if (!db) {
+      if (reqId) bridge()?.onWriteResult(reqId, false, "Cloud database not initialized.");
+      return;
+    }
+    try {
+      if (auth?.currentUser) {
+        await ensureFreshIdToken(true);
+      }
+      await deleteDoc(doc(db, col, docId));
+      bridge()?.onSyncStatus(true, "");
+      if (reqId) bridge()?.onWriteResult(reqId, true, "");
+    } catch (e) {
+      let activeErr = e;
+      if (isPermissionError(activeErr) && auth?.currentUser) {
+        try {
+          await window.fsRefreshUserRole(true);
+          await deleteDoc(doc(db, col, docId));
+          bridge()?.onSyncStatus(true, "");
+          if (reqId) bridge()?.onWriteResult(reqId, true, "");
+          return;
+        } catch (retryErr) {
+          activeErr = retryErr;
+        }
+      }
+      const errMsg = activeErr?.message || String(activeErr);
+      if (isPermissionError(activeErr)) {
+        const permMsg = buildPermissionDeniedDetail("deleting from", col, docId);
+        if (!silentOnPermissionDenied) {
+          bridge()?.onPermissionDenied(col, docId, permMsg);
+        }
+        if (reqId) bridge()?.onWriteResult(reqId, false, permMsg);
+        return;
+      }
+      bridge()?.onSyncStatus(false, "deleteDoc(" + col + "/" + docId + "): " + errMsg);
+      if (reqId) bridge()?.onWriteResult(reqId, false, errMsg);
+    }
+  };
+
+  window.fsDeleteStorageByUrl = async (reqId, fileUrl) => {
+    const cleanUrl = String(fileUrl || "").trim();
+    if (!storage || !cleanUrl || (!cleanUrl.includes("firebasestorage.googleapis.com") && !cleanUrl.startsWith("gs://"))) {
+      if (reqId) bridge()?.onWriteResult(reqId, true, "");
+      return;
+    }
+    try {
+      await deleteObject(storageRef(storage, cleanUrl));
+      if (reqId) bridge()?.onWriteResult(reqId, true, "");
+    } catch (e) {
+      const code = String(e?.code || "").toLowerCase();
+      if (code.includes("object-not-found")) {
+        if (reqId) bridge()?.onWriteResult(reqId, true, "");
+        return;
+      }
+      if (reqId) bridge()?.onWriteResult(reqId, false, String(e?.message || e || "Storage delete failed"));
+    }
+  };
+
+  window.fsBatchWrite = async (b64OpsJson, silentOnPermissionDenied = false, reqId = "") => {
+    if (!db) {
+      if (reqId) bridge()?.onWriteResult(reqId, false, "Cloud database not initialized.");
+      return;
+    }
+    const runCommit = async () => {
+      const ops = JSON.parse(decodeB64Utf8(b64OpsJson));
+      const CHUNK = 400;
+      for (let i = 0; i < ops.length; i += CHUNK) {
+        const batch = writeBatch(db);
+        const slice = ops.slice(i, i + CHUNK);
+        for (const op of slice) {
+          const ref = doc(db, op.col, op.id);
+          if (op.op === "delete") {
+            batch.delete(ref);
+          } else {
+            batch.set(ref, { ...sanitizeDocData(op.data), _updatedAt: serverTimestamp() }, { merge: true });
+          }
+        }
+        await batch.commit();
+      }
+    };
+    try {
+      if (auth?.currentUser) {
+        await ensureFreshIdToken(true);
+      }
+      await runCommit();
+      bridge()?.onSyncStatus(true, "");
+      if (reqId) bridge()?.onWriteResult(reqId, true, "");
+    } catch (e) {
+      let activeErr = e;
+      if (isPermissionError(activeErr) && auth?.currentUser) {
+        try {
+          await window.fsRefreshUserRole(true);
+          await runCommit();
+          bridge()?.onSyncStatus(true, "");
+          if (reqId) bridge()?.onWriteResult(reqId, true, "");
+          return;
+        } catch (retryErr) {
+          activeErr = retryErr;
+        }
+      }
+      const errMsg = activeErr?.message || String(activeErr);
+      if (isPermissionError(activeErr)) {
+        const permMsg = buildPermissionDeniedDetail("running batch write on", "store", "");
+        if (!silentOnPermissionDenied) {
+          bridge()?.onPermissionDenied("batch", "", permMsg);
+        }
+        if (reqId) bridge()?.onWriteResult(reqId, false, permMsg);
+        return;
+      }
+      bridge()?.onSyncStatus(false, "batchWrite: " + errMsg);
+      if (reqId) bridge()?.onWriteResult(reqId, false, errMsg);
+    }
+  };
+
+  try {
+    const app = initializeApp(firebaseConfig);
+    db = getFirestore(app);
+    auth = getAuth(app);
+    storage = getStorage(app);
+
+    // Attach public guest listeners immediately so cold browsing never waits on auth
+    attachListenersForAuthState(null, "guest");
+    bridge()?.onBridgeReady();
+
+    onAuthStateChanged(auth, async (user) => {
+      markAuthReady();
+      if (!user) {
+        if (userDocUnsub) {
+          try { userDocUnsub(); } catch (_) {}
+          userDocUnsub = null;
+        }
+        const wasSignedIn = currentUid !== "" || currentRole !== "guest";
+        currentUid = "";
+        currentRole = "guest";
+        bridge()?.onAuthRoleChanged("", "", "guest", "", true, "");
+        if (wasSignedIn) {
+          attachListenersForAuthState(null, "guest");
+        }
+        return;
+      }
+
+      const cleanUid = String(user.uid || "").trim();
+      bridge()?.onAuthRoleChanged(cleanUid, user.email || "", currentRole, user.displayName || "", false, "");
+      const resolved = await resolveUserRoleFromFirestore(user, true, true);
+      currentUid = cleanUid;
+      currentRole = resolved.role;
+      startWatchingUserRoleDoc(user);
+      bridge()?.onAuthRoleChanged(cleanUid, user.email || "", resolved.role, resolved.displayName, true, resolved.error || "");
+      attachListenersForAuthState(user, resolved.role);
+    });
+  } catch (e) {
+    bridge()?.onSyncStatus(false, "Firebase init error: " + (e?.message || e));
+  }
+</script>
+</body>
+</html>

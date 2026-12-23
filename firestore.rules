@@ -1,0 +1,156 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasUserProfile() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', 'customer');
+    }
+
+    function isOwnerOrAdmin() {
+      return hasUserProfile() && (userRole() in ['owner', 'admin']);
+    }
+
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isOwnerOrAdmin());
+      allow create: if isSignedIn() &&
+        request.auth.uid == uid &&
+        request.resource.data.role == 'customer';
+      allow update, delete: if isOwnerOrAdmin();
+    }
+
+    match /products/{productId} {
+      allow read: if true;
+      allow create, update, delete: if isOwnerOrAdmin();
+
+      // Seller Portal submissions stay quarantined in Pending Review (not live)
+      allow create, update: if request.resource.data.approvalStatus == 'PENDING_REVIEW' &&
+        request.resource.data.isEnabled == false &&
+        request.resource.data.sellerId is string &&
+        request.resource.data.sellerId != 'owner';
+
+      // Seller stock-only toggle without bypassing approval/price controls
+      allow update: if resource != null &&
+        resource.data.sellerId is string &&
+        resource.data.sellerId != 'owner' &&
+        request.resource.data.sellerId == resource.data.sellerId &&
+        request.resource.data.approvalStatus == resource.data.approvalStatus &&
+        request.resource.data.isEnabled == resource.data.isEnabled &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock', 'updatedAt', '_updatedAt']);
+    }
+
+    match /banners/{bannerId} {
+      allow read: if true;
+      allow create, update, delete: if isOwnerOrAdmin();
+    }
+
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow create, update, delete: if isOwnerOrAdmin();
+    }
+
+    match /welcome_slides/{slideId} {
+      allow read: if true;
+      allow create, update, delete: if isOwnerOrAdmin();
+    }
+
+    match /couriers/{courierId} {
+      allow read: if true;
+      allow create, update, delete: if isOwnerOrAdmin();
+    }
+
+    match /store_settings/{docId} {
+      allow read: if true;
+      allow create, update, delete: if isOwnerOrAdmin();
+    }
+
+    match /app_config/{docId} {
+      allow read: if true;
+      allow create, update, delete: if isOwnerOrAdmin();
+    }
+
+    match /promotion_campaigns/{campaignId} {
+      allow read: if true;
+      allow write: if isOwnerOrAdmin() ||
+        (request.resource.data.status == 'PENDING_APPROVAL' &&
+         request.resource.data.sellerId is string &&
+         request.resource.data.sellerId != '');
+    }
+
+    match /promotion_payments/{paymentId} {
+      allow read: if isOwnerOrAdmin();
+      allow create: if isOwnerOrAdmin() ||
+        (request.resource.data.sellerId is string && request.resource.data.sellerId != '');
+      allow update, delete: if isOwnerOrAdmin();
+    }
+
+    match /orders/{orderId} {
+      allow read: if isOwnerOrAdmin() ||
+        (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if request.resource.data.userId == null ||
+        (isSignedIn() && request.resource.data.userId == request.auth.uid);
+      allow update, delete: if isOwnerOrAdmin();
+    }
+
+    match /reviews/{reviewId} {
+      allow read: if true;
+      allow create: if true;
+      allow update, delete: if isOwnerOrAdmin();
+    }
+
+    match /sellers/{sellerId} {
+      allow read: if isOwnerOrAdmin();
+      allow create: if isOwnerOrAdmin() || request.resource.data.status == 'PENDING';
+      allow update, delete: if isOwnerOrAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if isOwnerOrAdmin() || isSignedIn();
+      allow create: if isOwnerOrAdmin() ||
+        (request.resource.data.type == 'product_review');
+      allow update, delete: if isOwnerOrAdmin();
+    }
+
+    match /customers/{customerId} {
+      allow read, write: if isOwnerOrAdmin();
+    }
+
+    match /admin_staff/{staffId} {
+      allow read, write: if isOwnerOrAdmin();
+    }
+
+    match /settings/app_theme {
+      allow read: if true;
+      allow create, update, delete: if isOwnerOrAdmin();
+    }
+
+    match /settings/{docId} {
+      allow read: if true;
+      allow create, update, delete: if isOwnerOrAdmin();
+    }
+
+    match /seller_payouts/{payoutId} {
+      allow read: if true;
+      allow create, update, delete: if isOwnerOrAdmin();
+    }
+
+    match /payout_history/{historyId} {
+      allow read: if true;
+      allow create: if isOwnerOrAdmin();
+      allow update, delete: if false;
+    }
+
+    match /support_chats/{chatId} {
+      allow read: if isOwnerOrAdmin();
+      allow create: if true;
+      allow update, delete: if isOwnerOrAdmin();
+    }
+  }
+}

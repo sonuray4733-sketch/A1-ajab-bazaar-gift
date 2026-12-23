@@ -14,6 +14,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,18 +29,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.data.model.*
 import com.example.ui.components.*
 import com.example.ui.theme.LocalStoreBrandColors
+import com.example.ui.theme.PriceTypography
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.VerifiedGold
 import com.example.ui.theme.WhatsAppGreen
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -96,14 +100,20 @@ fun AllCategoriesModal(
 @Composable
 fun ProductDetailModal(
   product: Product,
+  suggestedProducts: List<Product>,
+  wishlistIds: Set<String>,
   shopConfig: ShopConfig,
   reviews: List<ProductReview>,
   isWishlisted: Boolean,
   loggedInCustomer: CustomerAccount?,
   onPersistMedia: (Uri) -> String,
   onToggleWishlist: () -> Unit,
+  onToggleWishlistFor: (String) -> Unit,
   onAddToCart: (Int, String, List<String>) -> Unit,
+  onAddSuggestedToCart: (Product) -> Unit,
   onBuyNow: (String, List<String>) -> Unit,
+  onBuySuggestedNow: (Product) -> Unit,
+  onSelectProduct: (Product) -> Unit,
   onSubmitReview: (String, String, Int, String, List<String>) -> Unit,
   onToggleReviewLike: (String) -> Unit,
   onDismiss: () -> Unit,
@@ -112,8 +122,7 @@ fun ProductDetailModal(
   val context = LocalContext.current
   val brand = LocalStoreBrandColors.current
 
-  val mediaCount = (product.imageUris.size + product.imageResNames.size).coerceAtLeast(1)
-  var selectedImageIndex by remember(product.id) { mutableIntStateOf(0) }
+  val scope = rememberCoroutineScope()
   var quantity by remember(product.id) { mutableIntStateOf(1) }
   var customMessage by remember(product.id) { mutableStateOf("") }
   var customPhotos by remember(product.id) { mutableStateOf<List<String>>(emptyList()) }
@@ -135,11 +144,17 @@ fun ProductDetailModal(
           }
         },
         actions = {
+          IconButton(
+            onClick = { shareProductCatalogLink(context, product, shopConfig) },
+            modifier = Modifier.testTag("detail_share_product_button"),
+          ) {
+            Icon(Icons.Rounded.Share, contentDescription = "Share Gift Product Link")
+          }
           IconButton(onClick = onToggleWishlist) {
             Icon(
               if (isWishlisted) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
               contentDescription = "Wishlist",
-              tint = if (isWishlisted) Color(0xFFE11D48) else MaterialTheme.colorScheme.onSurface,
+              tint = if (isWishlisted) brand.pinkAccent else Color(0xFF64748B),
             )
           }
         },
@@ -151,9 +166,10 @@ fun ProductDetailModal(
           modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(12.dp),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          OutlinedButton(
+          Button(
             onClick = { onAddToCart(quantity, customMessage, customPhotos) },
             enabled = product.stock > 0,
+            colors = ButtonDefaults.buttonColors(containerColor = brand.primary, contentColor = Color.White),
             modifier = Modifier.weight(1f).height(48.dp).testTag("detail_add_to_cart"),
           ) {
             Icon(Icons.Rounded.AddShoppingCart, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -163,7 +179,7 @@ fun ProductDetailModal(
           Button(
             onClick = { onBuyNow(customMessage, customPhotos) },
             enabled = product.stock > 0,
-            colors = ButtonDefaults.buttonColors(containerColor = brand.button),
+            colors = ButtonDefaults.buttonColors(containerColor = brand.shopNowButton, contentColor = Color.White),
             modifier = Modifier.weight(1f).height(48.dp).testTag("detail_buy_now"),
           ) {
             Icon(Icons.Rounded.FlashOn, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -179,39 +195,133 @@ fun ProductDetailModal(
       contentPadding = PaddingValues(16.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-      // Gallery
+      // Meesho-Style Swipeable Gallery
       item {
         val allGallery: List<Pair<String?, String?>> =
-          buildList {
-            product.imageUris.forEach { add(it to null) }
-            product.imageResNames.forEach { add(null to it) }
-            if (isEmpty()) add(null to "img_hero_gifts")
+          remember(product.id, product.imageUris, product.imageResNames) {
+            buildList {
+              product.imageUris.forEach { add(it to null) }
+              product.imageResNames.forEach { add(null to it) }
+              if (isEmpty()) add(null to "img_hero_gifts")
+            }
           }
-        val active = allGallery[selectedImageIndex.coerceIn(0, allGallery.lastIndex)]
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Box(modifier = Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(18.dp))) {
-            GiftMediaImage(active.first, active.second, product.name, Modifier.fillMaxSize())
+        val pagerState = rememberPagerState(initialPage = 0, pageCount = { allGallery.size })
+        val thumbRowState = rememberLazyListState()
+
+        LaunchedEffect(product.id) {
+          pagerState.scrollToPage(0)
+        }
+        LaunchedEffect(pagerState.currentPage) {
+          if (allGallery.size > 1) {
+            thumbRowState.animateScrollToItem(pagerState.currentPage.coerceIn(0, allGallery.lastIndex))
+          }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Box(
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(276.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFFF5F5F4)),
+          ) {
+            HorizontalPager(
+              state = pagerState,
+              beyondViewportPageCount = 1,
+              modifier = Modifier.fillMaxSize().testTag("product_image_pager"),
+            ) { pageIdx ->
+              val pair = allGallery[pageIdx]
+              GiftMediaImage(
+                imageUri = pair.first,
+                imageResName = pair.second,
+                contentDescription = "${product.name} photo ${pageIdx + 1}",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                targetWidthDp = 420.dp,
+                targetHeightDp = 290.dp,
+              )
+            }
+
             if (product.discountPercent > 0) {
-              Surface(color = Color(0xFFDC2626), shape = RoundedCornerShape(bottomEnd = 12.dp), modifier = Modifier.align(Alignment.TopStart)) {
-                Text("${product.discountPercent}% OFF", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+              Surface(
+                color = brand.pinkAccent,
+                shape = RoundedCornerShape(bottomEnd = 12.dp),
+                modifier = Modifier.align(Alignment.TopStart),
+              ) {
+                Text(
+                  "${product.discountPercent}% OFF",
+                  color = Color.White,
+                  style = MaterialTheme.typography.labelLarge,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+              }
+            }
+
+            if (allGallery.size > 1) {
+              Surface(
+                color = Color.Black.copy(alpha = 0.62f),
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).testTag("product_gallery_counter"),
+              ) {
+                Text(
+                  "${pagerState.currentPage + 1}/${allGallery.size}",
+                  color = Color.White,
+                  style = PriceTypography.ledgerAmount.copy(fontWeight = FontWeight.Bold),
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+              }
+
+              Row(
+                modifier =
+                  Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.Black.copy(alpha = 0.35f))
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                repeat(allGallery.size) { dotIdx ->
+                  val active = dotIdx == pagerState.currentPage
+                  Box(
+                    modifier =
+                      Modifier.height(7.dp)
+                        .width(if (active) 18.dp else 7.dp)
+                        .clip(CircleShape)
+                        .background(if (active) Color.White else Color.White.copy(alpha = 0.45f)),
+                  )
+                }
               }
             }
           }
-          if (allGallery.size > 1 || mediaCount > 1) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+          if (allGallery.size > 1) {
+            LazyRow(
+              state = thumbRowState,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
               itemsIndexed(allGallery) { idx, pair ->
+                val isSelected = idx == pagerState.currentPage
                 Box(
                   modifier =
                     Modifier.size(62.dp)
                       .clip(RoundedCornerShape(10.dp))
                       .border(
-                        width = if (idx == selectedImageIndex) 2.5.dp else 1.dp,
-                        color = if (idx == selectedImageIndex) brand.primary else Color(0xFFD6D3D1),
+                        width = if (isSelected) 2.5.dp else 1.dp,
+                        color = if (isSelected) brand.primary else Color(0xFFD6D3D1),
                         shape = RoundedCornerShape(10.dp),
                       )
-                      .clickable { selectedImageIndex = idx },
+                      .clickable { scope.launch { pagerState.animateScrollToPage(idx) } }
+                      .testTag("product_thumb_$idx"),
                 ) {
-                  GiftMediaImage(pair.first, pair.second, "Thumbnail $idx", Modifier.fillMaxSize())
+                  GiftMediaImage(
+                    pair.first,
+                    pair.second,
+                    "Thumbnail ${idx + 1}",
+                    Modifier.fillMaxSize(),
+                    targetWidthDp = 64.dp,
+                    targetHeightDp = 64.dp,
+                  )
                 }
               }
             }
@@ -262,10 +372,10 @@ fun ProductDetailModal(
           }
 
           Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("₹${product.price.toInt()}", style = MaterialTheme.typography.displayLarge.copy(fontSize = 28.sp), color = brand.primary)
+            Text(formatInrWhole(product.price), style = PriceTypography.hero, color = brand.primary)
             if (product.mrp > product.price) {
-              Text("₹${product.mrp.toInt()}", style = MaterialTheme.typography.titleMedium.copy(textDecoration = TextDecoration.LineThrough), color = Color(0xFF78716C))
-              Text("Save ₹${(product.mrp - product.price).toInt()}", style = MaterialTheme.typography.labelLarge, color = SuccessGreen, fontWeight = FontWeight.Bold)
+              Text(formatInrWhole(product.mrp), style = PriceTypography.mrpHeroStrikethrough, color = Color(0xFF78716C))
+              Text("Save ${formatInrWhole(product.mrp - product.price)}", style = PriceTypography.savingsTag, color = SuccessGreen)
             }
           }
 
@@ -329,7 +439,7 @@ fun ProductDetailModal(
                 value = customMessage,
                 onValueChange = { customMessage = it },
                 label = { Text("Custom Name / Date / Wish Message") },
-                placeholder = { Text("e.g., Happy Anniversary Rohan & Priya • 14 Feb") },
+                placeholder = { Text(product.customMessagePlaceholder.ifBlank { "e.g., Happy Anniversary Rohan & Priya • 14 Feb" }) },
                 modifier = Modifier.fillMaxWidth().testTag("custom_message_input"),
                 maxLines = 3,
               )
@@ -351,7 +461,14 @@ fun ProductDetailModal(
                   LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(customPhotos) { uriStr ->
                       Box(modifier = Modifier.size(68.dp)) {
-                        GiftMediaImage(uriStr, null, "Custom upload", Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)))
+                        GiftMediaImage(
+                          uriStr,
+                          null,
+                          "Custom upload",
+                          Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
+                          targetWidthDp = 72.dp,
+                          targetHeightDp = 72.dp,
+                        )
                         IconButton(
                           onClick = { customPhotos = customPhotos - uriStr },
                           modifier = Modifier.align(Alignment.TopEnd).size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.7f)),
@@ -368,6 +485,34 @@ fun ProductDetailModal(
         }
       }
 
+      // Share Across APKs Card
+      item {
+        Surface(
+          color = Color(0xFFF8FAFC),
+          shape = RoundedCornerShape(14.dp),
+          border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(Icons.Rounded.Share, contentDescription = null, tint = brand.primary)
+            Column(modifier = Modifier.weight(1f)) {
+              Text("Share Gift with Friends", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+              Text(
+                "Anyone with the ${shopConfig.shopName} APK can tap the shared link to open this exact gift!",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            FilledTonalButton(onClick = { shareProductCatalogLink(context, product, shopConfig) }) {
+              Text("Share")
+            }
+          }
+        }
+      }
+
       // Reviews Section
       item {
         ProductReviewsSection(
@@ -377,6 +522,42 @@ fun ProductDetailModal(
           onSubmitReview = onSubmitReview,
           onToggleReviewLike = onToggleReviewLike,
         )
+      }
+
+      // Similar & Suggested Gifts
+      if (suggestedProducts.isNotEmpty()) {
+        item {
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = brand.primary)
+                Text("Similar & Suggested Gifts", style = MaterialTheme.typography.titleLarge)
+              }
+              Text("${suggestedProducts.size} picks", style = MaterialTheme.typography.labelMedium, color = brand.primary)
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              items(suggestedProducts, key = { it.id }) { sug ->
+                val onSugClick = remember(sug.id) { { onSelectProduct(sug) } }
+                val onSugWishlist = remember(sug.id) { { onToggleWishlistFor(sug.id) } }
+                val onSugAdd = remember(sug.id) { { onAddSuggestedToCart(sug) } }
+                val onSugBuy = remember(sug.id) { { onBuySuggestedNow(sug) } }
+                ProductCard(
+                  product = sug,
+                  isWishlisted = wishlistIds.contains(sug.id),
+                  onClick = onSugClick,
+                  onToggleWishlist = onSugWishlist,
+                  onAddToCart = onSugAdd,
+                  onBuyNow = onSugBuy,
+                  modifier = Modifier.width(176.dp),
+                )
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -472,7 +653,14 @@ private fun ProductReviewsSection(
             if (rev.photoUris.isNotEmpty()) {
               LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(rev.photoUris) { u ->
-                  GiftMediaImage(u, null, "Unboxing photo", Modifier.size(54.dp).clip(RoundedCornerShape(8.dp)))
+                  GiftMediaImage(
+                    u,
+                    null,
+                    "Unboxing photo",
+                    Modifier.size(54.dp).clip(RoundedCornerShape(8.dp)),
+                    targetWidthDp = 64.dp,
+                    targetHeightDp = 64.dp,
+                  )
                 }
               }
             }
